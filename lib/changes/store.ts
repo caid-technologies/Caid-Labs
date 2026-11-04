@@ -1,3 +1,4 @@
+import {PRODUCT_ID_PATTERN} from "../../workspace/src/product-types";
 import { DatabaseSync } from "node:sqlite";
 import {
   createHash,
@@ -266,7 +267,7 @@ export class ChangeStore {
     importKey?: { briefId: string; digest: string },
     expectedBaseline?: number,
   ): Change {
-    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(product))
+    if (!PRODUCT_ID_PATTERN.test(product))
       throw new WorkspaceError(
         "Use a product ID containing letters, numbers, dashes, or underscores.",
       );

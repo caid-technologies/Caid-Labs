@@ -353,7 +353,8 @@ try {
   for (const path of ['/api/products','/api/sources?change=unknown&source=unknown','/api/analysis/status','/api/inference/status']) assert.equal((await api(path)).status,401,path);
   assert.equal((await api('/api/analysis/status',login.cookie)).status,200);
   assert.equal((await api('/api/analysis/runs/unknown',reviewerLogin.cookie)).status,404);
-  assert.equal((await api('/api/analysis/runs',login.cookie,{method:'POST',headers:{'idempotency-key':'test-request-123456789'},body:'{}'})).status,503);
+  assert.equal((await api('/api/analysis/runs',login.cookie,{method:'POST',headers:{'idempotency-key':'test-request-123456789'},body:'{}'})).status,400);
+  assert.equal((await api('/api/analysis/runs',login.cookie,{method:'POST',headers:{'idempotency-key':'test-request-123456789'},body:JSON.stringify({objective:'Inspect the motor mount',sources:[]})})).status,503);
   const products=await (await api('/api/products',reviewerLogin.cookie)).json();
   assert.equal(products.products[0].revision,saved.data.change.revision);
   assert.equal(products.products[0].items.find(i=>i.id==='MOTOR').description,'M2');

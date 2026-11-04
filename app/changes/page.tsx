@@ -282,10 +282,10 @@ export default function ChangeWorkspace() {
     <main className="cw">
       <header className="cw-top">
         <Link href="/" className="cw-brand">
-          forma<span>Engineering changes</span>
+          Caid Labs<span>Engineering changes</span>
         </Link>
         <nav>
-          <Link href="/graph">Explore sample graph ↗</Link>
+          <Link href="/graph">Product revisions ↗</Link>
           {user && (
             <>
               <span>{user.name}</span>

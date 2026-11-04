@@ -1,4 +1,5 @@
 import "server-only";
+import { parseProductReference } from "@/workspace/src/product-types";
 import type { AnalysisBaseline } from "@/workspace/src/analysis-contract";
 import type { Revision } from "./changes/model";
 import { revisionGraph } from "./changes/proposal";
@@ -66,25 +67,44 @@ export class AnalysisService {
     };
   }
   async create(body: unknown, key: string | null, userId: string) {
-    if (!this.provider.key)
-      throw new WorkspaceError(
-        "Anthropic is not connected. Your inputs are retained. No sample result was substituted.",
-        503,
-      );
     if (!key || !/^[-\w]{16,100}$/.test(key))
       throw new WorkspaceError("A valid request identity is required.");
     const input: Awaited<ReturnType<typeof normalizeInput>> & {
       baseline?: AnalysisBaseline;
     } = await normalizeInput(body);
-    const reference = (body as { product?: { id: string; baseline: number } })
-      ?.product;
+    const referenceValue = (body as { product?: unknown }).product;
+    const reference =
+      referenceValue === undefined
+        ? undefined
+        : parseProductReference(referenceValue);
+    const requestKey = `${userId}:${key}`;
+    const existing = this.store.db
+      .prepare("SELECT id FROM analysis_runs WHERE requestKey=?")
+      .get(requestKey) as { id: string } | undefined;
+    if (existing) {
+      const previous = this.get(existing.id, userId);
+      const originalReference = previous.input.baseline
+        ? {
+            id: previous.input.baseline.product,
+            baseline: previous.input.baseline.revision,
+          }
+        : undefined;
+      if (JSON.stringify(reference) !== JSON.stringify(originalReference))
+        throw new WorkspaceError(
+          "Request key already belongs to different inputs.",
+          409,
+        );
+      // A replay uses its original frozen baseline even after the product head or
+      // provider configuration changes. It never starts another model execution.
+      if (previous.input.baseline) input.baseline = previous.input.baseline;
+      return this.store.create(input, requestKey, previous.model);
+    }
+    if (!this.provider.key)
+      throw new WorkspaceError(
+        "Anthropic is not connected. Your inputs are retained. No sample result was substituted.",
+        503,
+      );
     if (reference) {
-      if (
-        typeof reference.id !== "string" ||
-        !/^[a-zA-Z0-9_-]{1,80}$/.test(reference.id) ||
-        !Number.isSafeInteger(reference.baseline)
-      )
-        throw new WorkspaceError("Invalid product baseline.");
       const head = this.store.db
         .prepare("SELECT revision FROM heads WHERE product=?")
         .get(reference.id);
@@ -124,13 +144,7 @@ export class AnalysisService {
           );
       }
     }
-    // Scope idempotency to the authenticated actor and check admission after parsing.
-    const requestKey = `${userId}:${key}`;
-    const existing = this.store.db
-      .prepare("SELECT id FROM analysis_runs WHERE requestKey=?")
-      .get(requestKey);
-    if (existing)
-      return this.store.create(input, requestKey, this.provider.model);
+    // Check queue admission only for genuinely new submissions.
     if (this.queue.length >= 3)
       throw new WorkspaceError("Analysis queue is full. Retry later.", 429);
     this.store.db.exec("BEGIN IMMEDIATE");

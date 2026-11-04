@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalizeInput } from "../../workspace/server/harness.mjs";
-import { validateBrief } from "../../workspace/src/domain";
+import { validateBrief, type Source } from "../../workspace/src/domain";
 import { emptyWorkflow } from "../../workspace/src/workflow";
 import {
   emptyContent,
@@ -40,6 +40,9 @@ export async function importProposal(
     return {
       ...source,
       blob: undefined,
+      name: original.name,
+      kind: original.kind as Source["kind"],
+      sha256: original.sha256,
       size: Buffer.from(original.data, "base64").length,
       text: original.text,
       pageTexts: original.pageTexts,
@@ -48,10 +51,6 @@ export async function importProposal(
     };
   });
   validateBrief(brief);
-  if (JSON.stringify(brief).length > 500000)
-    throw new WorkspaceError(
-      "Proposal metadata is too large. Shorten notes and excerpts before sharing.",
-    );
   const clean = (text: string) => text.replace(/\s+/g, " ").trim();
   for (const observation of brief.observations) {
     if (!observation.quote) continue;
@@ -69,6 +68,23 @@ export async function importProposal(
         "Quoted evidence does not match the original source.",
       );
   }
+  // Original bytes and their hashes are the durable source authority. Do not
+  // duplicate bounded PDF/text extraction into every change/revision snapshot.
+  // Quotes and physical page locators remain in the proposal observations.
+  const snapshot = {
+    ...brief,
+    sources: brief.sources.map((source) => ({
+      ...source,
+      text: "",
+      pageTexts: undefined,
+      readNotice:
+        "Original preserved on the workspace server. Open the source to read its text.",
+    })),
+  };
+  if (Buffer.byteLength(JSON.stringify(snapshot)) > 500000)
+    throw new WorkspaceError(
+      "Proposal metadata is too large. Shorten notes and excerpts before sharing.",
+    );
   const graph = brief.workflow ?? emptyWorkflow();
   const baseline = store.manifest(product);
   for (const option of brief.alternatives ?? []) {
@@ -139,7 +155,7 @@ export async function importProposal(
     actor,
     product,
     content,
-    brief,
+    snapshot,
     normalized.sources,
     { briefId: brief.id, digest },
     brief.product?.baseline ?? 0,
@@ -178,6 +194,7 @@ export function revisionGraph(revision: Revision) {
           appliesTo,
           locator,
           pageCount,
+          sha256,
         }) => ({
           id,
           name,
@@ -189,6 +206,7 @@ export function revisionGraph(revision: Revision) {
           appliesTo,
           locator,
           pageCount,
+          sha256,
           text: "",
         }),
       ) ?? [],

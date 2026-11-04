@@ -50,7 +50,7 @@ All engineering APIs share this identity boundary. Analysis runs are private to 
 
 ## Sources and execution
 
-Live input limits are defined in `workspace/src/analysis-limits.ts`: eight sources, 10 MB per file, 5 MB per image, and 24 MB total; PDFs are bounded to 30 pages and 120,000 text characters. Originals are hashed and stored once by content, with immutable references from each change. PDF text is re-parsed from original bytes on the server. Image interpretations and OCR remain unverified observations.
+Live input limits are defined in `workspace/src/analysis-limits.ts`: eight sources, 10 MB per file, 5 MB per image, and 24 MB total; PDFs are bounded to 30 pages and 120,000 text characters. Originals are hashed and stored once by content, with immutable references from each change. Shared snapshots keep source hashes, locators, and selected quotations; full extracted text is read from the original when opened rather than copied into every revision. PDF text is re-parsed from original bytes on the server. Image interpretations and OCR remain unverified observations.
 
 Browser IndexedDB retains local drafts and their originals. Shared changes and model runs use the same durable database, with separate namespaced tables. Sharing is idempotent; retrying the same handoff returns its existing change. Model-run idempotency is scoped to the signed-in member. Cancellation and restart preserve inputs without silently repeating paid work.
 

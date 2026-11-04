@@ -11,15 +11,21 @@ The objective workspace is integrated into the main Next.js application. The can
 | One runtime, dependency lockfile, and production start | Root build/check commands; production HTTP checks start `scripts/start.mjs` |
 | Proposal → source-preserving change draft → independent review → immutable revision → graph | `tests/change-workflow.test.cjs` and production HTTP checks |
 | Stale baselines, edits, or model identity changes cannot silently advance a product | Change tests plus `workspace/src/analysis-service.test.ts` |
+| Accepted analysis retries retain their frozen baseline after the head advances or the provider disconnects | Analysis service replay regression; changed inputs still conflict |
 | Shared identity and per-actor model runs | Managed/local HTTP checks, identity tests, and analysis service tests |
 | Source hashes, exact quotations, source references, and deduplication | Store/handoff tests and original-byte retrieval checks |
+| Permitted large source collections can be shared without repeating extraction in each revision | Large-source handoff regression; originals remain retrievable with matching hashes |
 | One public/member authority across older adapters | Proxy and production HTTP anonymous-access checks |
 | Machine enforcement | `.github/workflows/verify.yml` runs `npm run check` |
 
 The production HTTP checks use disposable databases, local test identities, and a local identity issuer. They send no emails and make no paid model requests. Stage execution tests use test providers and exercise the real persistence/orchestration boundaries.
 
+On November 4, 2026, `npm run check` passed: 22 domain/store tests, 94 workspace tests, 18 analysis tests, lint, the production build, and production HTTP checks. The local production server also returned a healthy unified-runtime response and reported Supabase mode with first-owner setup still required. The private model key and setup token were absent from the Git diff and browser bundles.
+
 ## Remaining external verification
 
-Real Supabase email sign-in has not been verified in this session because the project settings are not configured. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
+The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026. Email delivery and the successful return-session exchange still require the recipient to open that link. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
+
+Changes remain local on `codex/unify-engineering-workspace`, as requested. No branch or pull request has been published, and the GitHub workflow has not been run remotely.
 
 The SQLite adapter remains single-host and single-team. Vercel retains an explicitly labeled browser preview until a managed transactional adapter and durable worker are configured. No production deployment, live engineering accuracy benchmark, hardware operation, or release certification is established by these checks.

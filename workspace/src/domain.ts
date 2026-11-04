@@ -1,3 +1,4 @@
+import {parseProductReference, type ProductReference} from "./product-types";
 import {ProposalResult, type ProposalData} from "./analysis-contract";
 import { emptyWorkflow, validateWorkflow, type Workflow } from "./workflow";
 export type Source = {
@@ -6,6 +7,7 @@ export type Source = {
   kind: "image" | "pdf" | "text" | "csv";
   mime: string;
   size: number;
+  sha256?: string;
   blob?: Blob;
   text: string;
   note: string;
@@ -26,7 +28,7 @@ export type Observation = {
   page?: number;
 };
 export type NextStep = { id: string; text: string; done: boolean };
-export type ProductReference = {id:string; baseline:number};
+export type {ProductReference} from "./product-types";
 export type Draft = { product?: ProductReference; request: string; sources: Source[]; workflow?: Workflow };
 export type Brief = {
   sharedChange?: {id:string;product:string};
@@ -100,7 +102,9 @@ function source(value: unknown): Source {
       item.pageCount < 1)
   )
     throw new Error("Page count is invalid.");
+  if (item.sha256 !== undefined && (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256))) throw new Error('Source hash is invalid.');
   return {
+    ...(item.sha256 === undefined ? {} : {sha256:item.sha256 as string}),
     ...(item.locator === undefined
       ? {}
       : { locator: string(item.locator, "Source location") }),
@@ -138,11 +142,7 @@ function source(value: unknown): Source {
 export function validateDraft(value: unknown): Draft {
   const item = record(value, "Draft");
   return {
-    ...(item.product === undefined ? {} : {product: (() => {
-      const p=record(item.product,"Product reference");
-      if (typeof p.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.id) || !Number.isSafeInteger(p.baseline) || Number(p.baseline)<0) throw new Error("Invalid product baseline.");
-      return {id:p.id,baseline:Number(p.baseline)};
-    })()}),
+    ...(item.product === undefined ? {} : {product:parseProductReference(item.product)}),
     ...(item.workflow === undefined
       ? {}
       : { workflow: validateWorkflow(item.workflow) }),

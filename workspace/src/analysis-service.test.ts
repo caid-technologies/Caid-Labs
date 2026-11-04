@@ -248,3 +248,78 @@ it("cancelling queued work frees admission capacity and retains frozen inputs", 
     changes.db.close();
   }
 });
+
+it("replays the accepted frozen run after its product head advances and the provider is disconnected", async () => {
+  const changes = new ChangeStore(":memory:");
+  try {
+    const revision = {
+      product: "p",
+      number: 1,
+      changeId: "c",
+      digest: "a".repeat(64),
+      artifacts: { motor: "M2" },
+      snapshot: {
+        content: {
+          graph: {
+            items: [
+              {
+                id: "motor",
+                name: "Motor",
+                description: "M2",
+                revision: "1",
+                category: "mechanical",
+              },
+            ],
+            links: [],
+          },
+        },
+      },
+    };
+    changes.db.prepare("INSERT INTO heads VALUES (?,?)").run("p", 1);
+    changes.db
+      .prepare("INSERT INTO revisions VALUES (?,?,?)")
+      .run("p", 1, JSON.stringify(revision));
+    const counted = { ...provider, run: vi.fn(provider.run) };
+    const service = new AnalysisService(new RunStore(changes.db), counted);
+    const request = { ...input, product: { id: "p", baseline: 1 } };
+    const first = await service.create(
+      request,
+      "frozen-baseline-replay-key",
+      "alice",
+    );
+    await vi.waitFor(() =>
+      expect(service.get(first.id, "alice").status).toBe("ready"),
+    );
+    const calls = counted.run.mock.calls.length;
+    changes.db.prepare("UPDATE heads SET revision=2 WHERE product=?").run("p");
+    counted.key = "";
+    const replay = await service.create(
+      request,
+      "frozen-baseline-replay-key",
+      "alice",
+    );
+    expect(replay.id).toBe(first.id);
+    expect(replay.inputHash).toBe(first.inputHash);
+    expect(replay.input.baseline.revision).toBe(1);
+    expect(counted.run).toHaveBeenCalledTimes(calls);
+    await expect(
+      service.create(
+        { ...request, product: { id: "p", baseline: 2 } },
+        "frozen-baseline-replay-key",
+        "alice",
+      ),
+    ).rejects.toThrow("different inputs");
+    await expect(
+      service.create(
+        { ...request, objective: "Different objective" },
+        "frozen-baseline-replay-key",
+        "alice",
+      ),
+    ).rejects.toThrow("different inputs");
+    await expect(
+      service.create(input, "disconnected-new-request", "alice"),
+    ).rejects.toThrow("not connected");
+  } finally {
+    changes.db.close();
+  }
+});

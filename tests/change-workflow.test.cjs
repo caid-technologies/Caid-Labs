@@ -333,10 +333,11 @@ test('proposal handoff preserves original sources and requires measured evidence
   const c=await importProposal(f.store,f.author,'motor-product',brief,files);
   assert.equal(c.content.requirements.length,0);assert.equal(c.content.evidence.length,0);assert.equal(c.reviews.length,0);
   assert.equal(c.content.alternatives[0].artifacts[0].after,'Evaluate a larger motor');
-  assert.equal(c.proposal.sources[0].text,'The motor requires a thermal test.');
+  assert.equal(c.proposal.sources[0].text,'');
   assert.throws(()=>f.submit(c),/measurable requirement/);
   const bytes=f.store.db.prepare('SELECT bytes,sha256 FROM sources WHERE change_id=?').get(c.id);
-  assert.equal(Buffer.from(bytes.bytes).toString(),c.proposal.sources[0].text);
+  assert.equal(Buffer.from(bytes.bytes).toString(),'The motor requires a thermal test.');
+  assert.equal(c.proposal.sources[0].sha256,bytes.sha256);
   assert.equal(bytes.sha256,crypto.createHash('sha256').update(bytes.bytes).digest('hex'));
   assert.equal((await importProposal(f.store,f.author,'motor-product',brief,files)).id,c.id);
   const prepared=f.store.mutate(f.author,c.id,c.version,'edit',{content:{...f.content,graph:c.content.graph}});
@@ -392,4 +393,22 @@ test('fabricated source quotations cannot enter the shared record',async t=>{
  brief.observations=[{id:'fake',sourceId:'guide',quote:'This hardware passed a physical test.',text:'Unsupported result'}];
  await assert.rejects(importProposal(f.store,f.author,'motor-product',brief,files),/does not match/);
  assert.equal(f.store.list().length,0);
+});
+
+test('large permitted sources share without duplicating extraction in revision snapshots',async t=>{
+ const f=fixture(t);
+ const text='Review mounting loads. '.repeat(5000);
+ const sources=Array.from({length:6},(_,i)=>({id:`source-${i}`,name:`guide-${i}.txt`,kind:'text',mime:'text/plain',size:Buffer.byteLength(text),text,note:'Reference guidance',status:'ready'}));
+ const brief=createBrief('Review the mount with the supplied references',sources);
+ const files=sources.map(source=>({id:source.id,name:source.name,kind:source.kind,mime:source.mime,text:'untrusted client text',data:Buffer.from(text).toString('base64')}));
+ const change=await importProposal(f.store,f.author,'mount',brief,files);
+ assert.equal(change.proposal.sources.length,6);
+ assert.ok(JSON.stringify(change.proposal).length<10000);
+ assert.ok(change.proposal.sources.every(source=>source.text==='' && source.pageTexts===undefined && /^[a-f0-9]{64}$/.test(source.sha256)));
+ assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM source_files').get().n,1);
+ for(const source of sources) {
+  const stored=f.store.db.prepare('SELECT bytes,sha256 FROM sources WHERE change_id=? AND source_id=?').get(change.id,source.id);
+  assert.equal(Buffer.from(stored.bytes).toString(),text);
+  assert.equal(stored.sha256,change.proposal.sources.find(s=>s.id===source.id).sha256);
+ }
 });
