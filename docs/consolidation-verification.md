@@ -14,6 +14,7 @@ The objective workspace is integrated into the main Next.js application. The can
 | Accepted analysis retries retain their frozen baseline after the head advances or the provider disconnects | Analysis service replay regression; changed inputs still conflict |
 | Shared identity and per-actor model runs | Managed/local HTTP checks, identity tests, and analysis service tests |
 | First-owner setup distinguishes a remotely verified email from a workspace member | Managed HTTP checks: no verified email before sign-in, verified email before setup, owner membership after setup, unverified setup denied |
+| Sign-in retries do not accidentally send repeated emails or show unrelated editor recovery text | Identity client tests cover overlapping requests, reload persistence, provider limits without automatic retry, and unavailable browser storage; sign-in errors render within the email form |
 | Source hashes, exact quotations, source references, and deduplication | Store/handoff tests and original-byte retrieval checks |
 | Permitted large source collections can be shared without repeating extraction in each revision | Large-source handoff regression; originals remain retrievable with matching hashes |
 | One public/member authority across older adapters | Proxy and production HTTP anonymous-access checks |
@@ -21,11 +22,11 @@ The objective workspace is integrated into the main Next.js application. The can
 
 The production HTTP checks use disposable databases, local test identities, and a local identity issuer. They send no emails and make no paid model requests. Stage execution tests use test providers and exercise the real persistence/orchestration boundaries.
 
-On November 4, 2026, `npm run check` passed: 22 domain/store tests, 94 workspace tests, 18 analysis tests, lint, the production build, and production HTTP checks. The local production server also returned a healthy unified-runtime response and reported Supabase mode with first-owner setup still required. The private model key and setup token were absent from the Git diff and browser bundles.
+On November 4, 2026, `npm run check` passed: 22 domain/store tests, 98 workspace tests, 18 analysis tests, lint, the production build, and production HTTP checks. The local production server also returned a healthy unified-runtime response and reported Supabase mode with first-owner setup still required. The private model key and setup token were absent from the Git diff and browser bundles.
 
 ## Remaining external verification
 
-The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026, and the recipient confirmed that it opened the local app. The successful return-session exchange and first-owner setup still require confirmation. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
+The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026. The recipient subsequently reported an email rate-limit error, then a verified-email screen and a change register after opening the newest email. However, the actual running app and its confirmed database still report no owner or member binding. The browser address is needed to resolve this discrepancy; real owner setup is not established by the recipient report alone. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
 
 Changes remain local on `codex/unify-engineering-workspace`, as requested. No branch or pull request has been published, and the GitHub workflow has not been run remotely.
 

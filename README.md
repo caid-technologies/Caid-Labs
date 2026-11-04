@@ -42,6 +42,8 @@ npm start
 
 For managed email sign-in, configure both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Use a publishable or legacy anon key, never a secret/service-role key. Add the app's `/changes` URL to Supabase's allowed email redirect URLs.
 
+The browser pauses resend requests for at least one minute, including after a page reload. This prevents accidental repeats; it does not override Supabase's quotas. A rate-limit error directs the user to their newest existing email and explains that the provider's wait may be longer. Supabase's built-in sender currently allows only two emails per hour and only pre-authorized organization addresses; configure a [custom email provider](https://supabase.com/docs/guides/auth/auth-smtp) for regular team use. Delivery settings and quota resets belong to the Supabase project, not this repository.
+
 The browser requests the email sign-in link. The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. A verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
 
 Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first complete email sign-in, then submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.

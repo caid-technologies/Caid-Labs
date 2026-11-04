@@ -4,6 +4,12 @@ import Link from "next/link";
 import { ANALYSIS_LIMITS } from "@/workspace/src/analysis-limits";
 import { PartsEditor } from "@/workspace/src/components/WorkflowEditor";
 import { emptyWorkflow } from "@/workspace/src/workflow";
+import {
+  identityClient,
+  requestEmailLink,
+  emailLinkRetryAt,
+  emailSignInError,
+} from "@/workspace/src/identity-client";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   blockers,
@@ -50,7 +56,10 @@ export default function ChangeWorkspace() {
   const [viewVersion, setViewVersion] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [emailLink, setEmailLink] = useState(false);
+  const [emailLink, setEmailLink] = useState("");
+  const [emailError, setEmailError] = useState("");
+  const [emailRetryAt, setEmailRetryAt] = useState(0);
+  const [clock, setClock] = useState(0);
   const [newChange, setNewChange] = useState(false);
   const change = snapshot?.changes?.find((c) => c.id === selected);
   const user = snapshot?.user;
@@ -99,12 +108,31 @@ export default function ChangeWorkspace() {
   const signedInUserId = snapshot?.user?.id;
   const identityUrl = snapshot?.identity?.url;
   const identityKey = snapshot?.identity?.publishableKey;
+  const emailWait = Math.max(0, Math.ceil((emailRetryAt - clock) / 1000));
+  useEffect(() => {
+    if (!identityUrl || signedInUserId || snapshot?.verifiedEmail) return;
+    const update = () => {
+      setEmailRetryAt(emailLinkRetryAt(identityUrl));
+      setClock(Date.now());
+    };
+    update();
+    window.addEventListener("storage", update);
+    return () => window.removeEventListener("storage", update);
+  }, [identityUrl, signedInUserId, snapshot?.verifiedEmail]);
+  useEffect(() => {
+    if (emailRetryAt <= Date.now()) return;
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setClock(now);
+      if (now >= emailRetryAt) clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [emailRetryAt]);
   useEffect(() => {
     if (!identityUrl || !identityKey) return;
     let current = true;
     let unsubscribe: (() => void) | undefined;
-    void import("@supabase/supabase-js").then(({ createClient }) => {
-      const client = createClient(identityUrl, identityKey);
+    void identityClient(identityUrl, identityKey).then((client) => {
       const subscription = client.auth.onAuthStateChange((_event, session) => {
         if (!session?.access_token) return;
         void fetch("/api/changes", {
@@ -126,6 +154,8 @@ export default function ChangeWorkspace() {
             if (!fresh.ok) throw new Error(data.error);
             if (current) {
               setSnapshot(data);
+              setEmailError("");
+              if (!signedInUserId && (data.user || data.verifiedEmail)) setError("");
               if (!signedInUserId && data.user) {
                 const found = data.changes?.find(
                   (change: Change) => change.id === selected,
@@ -144,6 +174,8 @@ export default function ChangeWorkspace() {
       });
       unsubscribe = () => subscription.data.subscription.unsubscribe();
       if (!current) unsubscribe();
+    }).catch((error) => {
+      if (current) setError(error.message);
     });
     return () => {
       current = false;
@@ -153,21 +185,15 @@ export default function ChangeWorkspace() {
   async function emailSignIn(email: string) {
     if (!identityUrl || !identityKey) return;
     setBusy(true);
-    setError("");
+    setEmailError("");
     try {
-      const { createClient } = await import("@supabase/supabase-js");
-      const client = createClient(identityUrl, identityKey);
-      const { error } = await client.auth.signInWithOtp({
-        email,
-        options: { emailRedirectTo: `${location.origin}/changes` },
-      });
-      if (error) throw error;
-      setEmailLink(true);
+      await requestEmailLink(identityUrl, identityKey, email, location.origin);
+      setEmailLink(email);
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "Could not send sign-in link.",
-      );
+      setEmailError(emailSignInError(error));
     } finally {
+      setEmailRetryAt(emailLinkRetryAt(identityUrl));
+      setClock(Date.now());
       setBusy(false);
     }
   }
@@ -226,8 +252,8 @@ export default function ChangeWorkspace() {
       }
       if (action === "logout") {
         if (identityUrl && identityKey) {
-          const { createClient } = await import("@supabase/supabase-js");
-          await createClient(identityUrl, identityKey).auth.signOut({
+          const client = await identityClient(identityUrl, identityKey);
+          await client.auth.signOut({
             scope: "local",
           });
         }
@@ -335,12 +361,14 @@ export default function ChangeWorkspace() {
                   .catch((e) => setError(e.message));
               }}
             >
-              Reload latest records
+              {user ? "Reload latest records" : "Check sign-in status"}
             </button>
-            <span>
-              Your editor text is preserved. Reload the selected change to
-              replace it.
-            </span>
+            {user && selected && (
+              <span>
+                Your editor text is preserved. Reload the selected change to
+                replace it.
+              </span>
+            )}
           </div>
         )}
         {notice && (
@@ -387,10 +415,16 @@ export default function ChangeWorkspace() {
                     autoComplete="email"
                   />
                 </label>
-                <button disabled={busy}>Email sign-in link</button>
+                <button disabled={busy || emailWait > 0}>Email sign-in link</button>
+                {emailWait > 0 && (
+                  <p role="status">Resend paused for {emailWait} seconds. Project email limits may require a longer wait.</p>
+                )}
+                {emailError && <p role="alert">{emailError}</p>}
                 {emailLink && (
                   <p role="status">
-                    Check your email, then return here to complete sign-in.
+                    Sign-in email requested for {emailLink}. Open the newest link
+                    in your inbox or spam folder to verify your email. Returning
+                    to this page alone does not complete sign-in.
                   </p>
                 )}
               </form>
