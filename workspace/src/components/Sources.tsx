@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element -- Original user images use local Blob URLs; server image optimization cannot access them. */
 import { useEffect, useRef, useState } from "react";
 import {
   FileText,
@@ -19,13 +20,11 @@ import { CsvTable } from "./CsvTable";
 export function useBlobUrl(blob?: Blob) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (!blob) {
-      setUrl(undefined);
-      return;
-    }
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
+    let current = true;
+    const next = blob ? URL.createObjectURL(blob) : undefined;
+    // URL creation/revocation belongs to this external-resource subscription.
+    void Promise.resolve().then(() => {if (current) setUrl(next);});
+    return () => {current=false; if (next) URL.revokeObjectURL(next);};
   }, [blob]);
   return url;
 }
@@ -102,6 +101,7 @@ export function SourceCard({
 }
 
 export function SourceDialog({
+  readOnly = false,
   initialPage,
   source,
   onClose,
@@ -110,7 +110,8 @@ export function SourceDialog({
   source: Source;
   initialPage?:number;
   onClose: () => void;
-  onChange: (value: Source) => void;
+  onChange?: (value: Source) => void;
+  readOnly?: boolean;
 }) {
   const url = useBlobUrl(source.blob);
   const [busy, setBusy] = useState(false);
@@ -129,7 +130,7 @@ export function SourceDialog({
       const next = await readImageText(source, setProgress, controller.signal);
       if (controller.signal.aborted) return;
       if (next.error) setOcrError(next.error);
-      onChange({ ...next, note });
+      onChange?.({ ...next, note });
     } catch (error) {
       setOcrError(
         error instanceof Error
@@ -191,7 +192,7 @@ export function SourceDialog({
             )}
           </details>
         )}
-        {source.kind === "image" && (
+        {source.kind === "image" && !readOnly && (
           <div className="ocr-block">
             <button
               className="secondary-button"
@@ -225,8 +226,9 @@ export function SourceDialog({
             )}
           </div>
         )}
-        <label className="field-label">Applies to<input className="context-input" value={source.appliesTo || ''} placeholder="Part, requirement, or proposed change" disabled={busy} onChange={e=>onChange({...source,appliesTo:e.target.value})}/></label>
-        <label className="field-label">Location in source<input className="context-input" value={source.locator || ''} placeholder="PDF page 7, CSV row 12, image upper left…" disabled={busy} onChange={e=>onChange({...source,locator:e.target.value})}/></label>
+        {readOnly ? <dl><dt>Applies to</dt><dd>{source.appliesTo || 'Not specified'}</dd><dt>Location</dt><dd>{source.locator || 'Not specified'}</dd><dt>Source note</dt><dd>{source.note || 'No note'}</dd></dl> : <>
+        <label className="field-label">Applies to<input className="context-input" value={source.appliesTo || ''} placeholder="Part, requirement, or proposed change" disabled={busy} onChange={e=>onChange?.({...source,appliesTo:e.target.value})}/></label>
+        <label className="field-label">Location in source<input className="context-input" value={source.locator || ''} placeholder="PDF page 7, CSV row 12, image upper left…" disabled={busy} onChange={e=>onChange?.({...source,locator:e.target.value})}/></label>
         <label className="field-label" htmlFor="source-note">
           Your note<span>What should this source help explain?</span>
         </label>
@@ -237,9 +239,10 @@ export function SourceDialog({
           disabled={busy}
           placeholder="Add context, a constraint, or something to check…"
           onChange={(event) =>
-            onChange({ ...source, note: event.target.value })
+            onChange?.({ ...source, note: event.target.value })
           }
         />
+        </>}
         <p className="quiet-note">
           Source content is reference material. Only your request and notes
           direct the review.

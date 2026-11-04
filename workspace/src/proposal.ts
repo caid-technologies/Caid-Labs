@@ -36,6 +36,7 @@ export function evidenceExcerpt(request:string,source:Source):string {return rel
 export function generateProposal(draft:Draft):Brief {
  if(!draft.request.trim())throw new Error('Describe your objective before drafting a proposal.');
  const brief=createBrief(draft.request,draft.sources);
+ brief.product=draft.product;
  const original=draft.workflow??emptyWorkflow();
  const goal=draft.request.trim();
  const structure=productStructure(goal,draft.sources);

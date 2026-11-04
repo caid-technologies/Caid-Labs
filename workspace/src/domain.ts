@@ -1,3 +1,4 @@
+import {ProposalResult, type ProposalData} from "./analysis-contract";
 import { emptyWorkflow, validateWorkflow, type Workflow } from "./workflow";
 export type Source = {
   id: string;
@@ -25,8 +26,12 @@ export type Observation = {
   page?: number;
 };
 export type NextStep = { id: string; text: string; done: boolean };
-export type Draft = { request: string; sources: Source[]; workflow?: Workflow };
+export type ProductReference = {id:string; baseline:number};
+export type Draft = { product?: ProductReference; request: string; sources: Source[]; workflow?: Workflow };
 export type Brief = {
+  sharedChange?: {id:string;product:string};
+  product?: ProductReference;
+  alternatives?: ProposalData["options"];
   analysis?: {
     runId: string;
     model: string;
@@ -133,6 +138,11 @@ function source(value: unknown): Source {
 export function validateDraft(value: unknown): Draft {
   const item = record(value, "Draft");
   return {
+    ...(item.product === undefined ? {} : {product: (() => {
+      const p=record(item.product,"Product reference");
+      if (typeof p.id !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(p.id) || !Number.isSafeInteger(p.baseline) || Number(p.baseline)<0) throw new Error("Invalid product baseline.");
+      return {id:p.id,baseline:Number(p.baseline)};
+    })()}),
     ...(item.workflow === undefined
       ? {}
       : { workflow: validateWorkflow(item.workflow) }),
@@ -156,6 +166,8 @@ export function validateBrief(value: unknown): Brief {
   for (const part of draft.workflow?.items ?? [])
     if (part.sourceIds?.some((id) => !sourceIds.has(id)))
       throw new Error("Part refers to missing evidence.");
+  for (const link of draft.workflow?.links ?? [])
+    if (link.sourceIds?.some(id=>!sourceIds.has(id))) throw new Error("Connection refers to missing evidence.");
   const observations = uniqueIds(
     array(item.observations, "Observations").map((value): Observation => {
       const entry = record(value, "Observation");
@@ -211,6 +223,11 @@ export function validateBrief(value: unknown): Brief {
   )
     throw new Error("Brief dates are invalid.");
   return {
+    ...(item.alternatives === undefined ? {} : {alternatives: ProposalResult.shape.options.parse(item.alternatives)}),
+    ...(item.sharedChange === undefined ? {} : {sharedChange: (() => {
+      const shared=record(item.sharedChange,"Shared change link");
+      return {id:string(shared.id,"Shared change ID",true),product:string(shared.product,"Shared product ID",true)};
+    })()}),
     id: string(item.id, "Brief ID", true),
     title: string(item.title, "Brief title"),
     ...draft,
@@ -423,7 +440,23 @@ export function draftForArtifact(
   };
   return {
     ...draft,
-    sources: draft.sources.length ? draft.sources : (context?.sources ?? []),
+    // Retain both sets: inherited graph references must remain resolvable even
+    // when the user already has files attached to an unfinished objective.
+    sources: [...new Map([...(context?.sources ?? []), ...draft.sources].map(s => [s.id, s])).values()],
     workflow: { ...workflow, target, status: "Draft" },
   };
+}
+
+/** The selected record owns its source edits in both review and graph views. */
+export function sourceContext(active: Brief | undefined, graph: Brief | undefined, graphOpen: boolean) {
+  return active ?? (graphOpen ? graph : undefined);
+}
+
+/** Removing a preparation source also removes its graph references. */
+export function removeDraftSource(draft: Draft, id: string): Draft {
+  return {...draft,sources:draft.sources.filter(source=>source.id!==id),workflow:draft.workflow?{
+    ...draft.workflow,status:'Draft',
+    items:draft.workflow.items.map(item=>({...item,sourceIds:item.sourceIds?.filter(source=>source!==id)})),
+    links:draft.workflow.links.map(link=>({...link,sourceIds:link.sourceIds?.filter(source=>source!==id),basis:link.sourceIds?.includes(id)?'inferred':link.basis})),
+  }:undefined};
 }

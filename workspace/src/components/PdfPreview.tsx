@@ -1,3 +1,4 @@
+import { loadPdfJs } from "../inputs";
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LoaderCircle } from 'lucide-react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
@@ -13,17 +14,16 @@ export function PdfPreview({ blob, name, initialPage=1 }: { blob: Blob; name: st
   useEffect(() => {
     let cancelled = false;
     let task: PDFDocumentLoadingTask | undefined;
+    async function open() {
+      await Promise.resolve();
+      if (cancelled) return;
     setDocument(null);
     setPageNumber(initialPage);
     setError('');
     setRendering(true);
-    async function open() {
       try {
-        const [pdfjs, { default: workerUrl }, bytes] = await Promise.all([
-          import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url'), blob.arrayBuffer(),
-        ]);
+        const [pdfjs, bytes] = await Promise.all([loadPdfJs(), blob.arrayBuffer()]);
         if (cancelled) return;
-        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
         task = pdfjs.getDocument({ data: new Uint8Array(bytes), enableXfa: false, useSystemFonts: true });
         const pdf = await task.promise;
         if (!cancelled) { setPageNumber(Math.max(1, Math.min(initialPage, pdf.numPages))); setDocument(pdf); }
@@ -43,9 +43,11 @@ export function PdfPreview({ blob, name, initialPage=1 }: { blob: Blob; name: st
     let cancelled = false;
     let task: RenderTask | undefined;
     const target = canvas.current;
-    setRendering(true);
-    setError('');
     async function render() {
+      await Promise.resolve();
+      if (cancelled) return;
+      setRendering(true);
+      setError('');
       try {
         const page = await document!.getPage(pageNumber);
         if (cancelled || !target) return;

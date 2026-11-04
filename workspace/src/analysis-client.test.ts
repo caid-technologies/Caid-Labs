@@ -138,7 +138,7 @@ describe("live proposal handoff", () => {
   it("retains an unfinished objective and its attachments when focusing an artifact", () => {
     const d = draftForArtifact(draft, briefFromRun(draft, run), "Sensor");
     expect(d.request).toBe(draft.request);
-    expect(d.sources).toBe(draft.sources);
+    expect(d.sources).toEqual(draft.sources);
   });
   it("accepts a cited image-only PDF page, without pretending it has extracted text", () => {
     const b = briefFromRun(draft, run);
@@ -155,3 +155,20 @@ describe("live proposal handoff", () => {
 });
 
 it('the live objective includes selected target and explicit source annotations',()=>{const b=briefFromRun(draft,run),d=draftForArtifact({...draft,sources:draft.sources.map(s=>({...s,note:'Keep exterior vent locations unchanged.'}))},b,'Sensor');expect(analysisObjective(d)).toContain('"target":"Sensor"');expect(analysisObjective(d)).toContain('Keep exterior vent locations unchanged.');expect(analysisFingerprint(d)).not.toBe(analysisFingerprint(draft));expect(d.request).toBe(draft.request);});
+
+it('keeps inherited graph evidence when an unfinished objective has different files', () => {
+  const b = briefFromRun(draft, run);
+  const extra = {...draft.sources[0], id:'unfinished-file'};
+  const d = draftForArtifact({request:'Different objective', sources:[extra]}, b, 'Sensor');
+  expect(d.sources.map(s => s.id)).toEqual([...draft.sources.map(s=>s.id),'unfinished-file']);
+  expect(() => validateBrief({...b, sources:d.sources, workflow:d.workflow})).not.toThrow();
+});
+
+it('removing an inherited source clears item and connection references before drafting',async()=>{
+ const {removeDraftSource}=await import('./domain');
+ const b=briefFromRun(draft,run);
+ const d=draftForArtifact({request:'Inspect the sensor',sources:[]},b,'Sensor');
+ const removed=removeDraftSource(d,'guide');
+ expect(removed.workflow?.links.every(link=>!link.sourceIds?.includes('guide'))).toBe(true);
+ expect(()=>validateBrief({...b,sources:removed.sources,observations:b.observations.filter(o=>o.sourceId!=='guide'),workflow:removed.workflow})).not.toThrow();
+});

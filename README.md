@@ -1,236 +1,84 @@
 # Caid Labs
 
-> The [evidence-linked workspace](workspace/README.md) is available at `/workspace` as a browser preview. It provides source-text drafting and a product graph; live Anthropic analysis and shared teams remain available only as local or unfinished development work. The earlier graph remains available at `/graph`.
+An engineering workspace for turning an objective and original source files into an editable proposal, an accountable change review, and a saved product revision.
 
-**A shared engineering workspace for building physical products.**
+The earlier local project name was Foundry. Its interface is now a module of this application. There is one Next.js server, one dependency lockfile, one identity boundary, and one durable review/revision store.
 
-Most hardware teams do not struggle with design. They struggle with organization, context, and coordination:
+## Workflow
 
-- CAD lives in one place.
-- Firmware lives in another.
-- BOMs live in spreadsheets.
-- Requirements and test evidence live in documents.
-- Decisions disappear into chat threads and meetings.
+1. Open `/workspace`, describe the objective, and attach images, PDFs, or text/CSV documents.
+2. Generate a source-linked proposal with Anthropic, or deliberately choose local source-text drafting. Failures never substitute a sample result.
+3. Inspect the proposal and its graph, then **Send to shared review** with a product ID. Original files are preserved on the server. Citation binding does not establish engineering correctness.
+4. In `/changes`, define measurable requirements, compare alternatives, record calculation/simulation/test results, and assign independent reviewers. Imported source citations do not become passing test evidence.
+5. Save the approved change as an immutable revision. `/graph` reads that same revision and artifact manifest. Its sources open the preserved originals.
+6. Start the next objective from a graph artifact. The product ID and exact baseline travel with it; stale proposals fail visibly rather than adopting a newer baseline.
 
-Caid Labs brings the engineering change around those artifacts into one reviewable record. It gives a team a clear answer to four questions: **what changed, why it changed, what it affects, and who accepted the remaining risk**.
+Local drafts are preparation, not team approval. The server owns authorship, reviewer decisions, evidence invalidation, conflict checks, and atomic revision creation. Editing design or graph fields invalidates prior verification evidence and reviews. The synthetic rover demonstration lives at `/examples/rover`.
 
-Think of it as a GitHub-like coordination layer for hardware engineering: structured change requests, measurable requirements, design alternatives, linked evidence, independent reviews, and immutable product revisions.
+## Run
 
-> Caid Labs does not replace CAD, ECAD, source control, PLM, ERP, or test systems. The product direction is to connect their authoritative artifacts into a coordinated product history.
+Requires Node.js 26 or newer and Python only for the optional synthetic Product pipeline.
 
-## How it works
-
-The primary workflow turns an engineering request into a saved design revision:
-
-```mermaid
-flowchart LR
-    A[Change request] --> B[Measurable requirements]
-    B --> C[Design alternatives]
-    C --> D[Selected design and tradeoffs]
-    D --> E[Affected artifacts]
-    E --> F[Evidence and verification]
-    F --> G[Independent review]
-    G --> H[Immutable product revision]
-```
-
-For example, “increase rover payload to 10.4 kg” is not enough to approve a design. Caid Labs asks for the operating conditions, acceptance method, alternatives considered, affected components, supporting calculations or tests, source revisions, limitations, and the responsible reviewers.
-
-Every saved revision retains:
-
-- the original request and baseline revision;
-- measurable requirements and operating conditions;
-- alternatives, the selected approach, and accepted tradeoffs;
-- artifact values before and after the change;
-- evidence type, numeric result, source, method, and limitations;
-- individual reviewer decisions and rationale;
-- activity history and a SHA-256 snapshot digest.
-
-The digest provides change detection for the exported snapshot. It is not an electronic signature or third-party attestation.
-
-## What works today
-
-### Persistent engineering changes
-
-`/changes` provides a durable request-to-revision workflow on a single persistent Node host:
-
-- local accounts with salted password hashes and hashed eight-hour sessions;
-- separate change authors and assigned independent reviewers;
-- draft, in-review, changes-requested, and saved states;
-- stale-write and stale-baseline protection;
-- requirement-linked calculation, simulation, physical-test, and reference evidence;
-- numeric target and margin comparisons;
-- automatic invalidation of reviews after an edit;
-- automatic invalidation of evidence after a requirement, alternative, or selection changes;
-- atomic revision creation with immutable application-level snapshots;
-- accumulated artifact manifests and JSON revision export.
-
-A change cannot be submitted until it has measurable requirements, at least two alternatives, a selected design with artifact changes, passing non-reference evidence, and an independent reviewer. A revision cannot be saved until every assigned reviewer approves the unchanged proposal.
-
-### Product graph and guided demonstration
-
-`/graph` contains the rover-alpha product graph and guided workflow. It demonstrates dependencies across mechanical, electrical, firmware, BOM, manufacturing, supplier, test, agent, and document artifacts.
-
-The included rover data and walkthroughs are synthetic engineering fixtures. Sample results are labeled as samples and must not be treated as physical validation or manufacturing certification.
-
-### Guarded inference
-
-Caid Labs supports server-selected `mock`, `huggingface`, `nvidia-build`, and `local` inference providers. Model output is advisory. It cannot change protected artifact IDs, pass the canonical semantic gates, approve a change, or create a product revision.
-
-When live inference is unavailable, the normal request fails visibly and remains available for retry. Deterministic examples run only through explicitly labeled sample actions.
-
-### Product validation and optional geometry realization
-
-The Python product pipeline validates structured Product candidates with Pydantic and semantic gates before the sample engineering state can accept them. OpenCAD is an optional local realization boundary for geometry operations and export; it does not replace product validation or independent engineering verification.
-
-## System architecture
-
-```mermaid
-flowchart TB
-    UI[Change workspace and product graph]
-
-    UI --> API[Next.js server routes]
-    API --> CHANGE[Change and review service]
-    API --> GRAPH[Product graph projection]
-    API --> INFERENCE[Inference adapters]
-    API --> CAD[OpenCAD adapter]
-
-    CHANGE --> SQLITE[(SQLite on durable local volume)]
-    GRAPH --> PRODUCT[Validated Product records]
-    PRODUCT --> PYTHON[Pydantic schema and semantic gates]
-
-    INFERENCE --> HF[Hugging Face]
-    INFERENCE --> NVIDIA[NVIDIA Build or local NIM]
-    INFERENCE --> MOCK[Explicit sample fixtures]
-    CAD --> OPENCAD[Local OpenCAD service]
-```
-
-The current implementation has two separate revision boundaries:
-
-1. The persistent change workspace records reviewed design decisions and artifact-value changes.
-2. The demonstration graph projects validated synthetic Product candidates.
-
-They are not yet synchronized into one production product record. Closing that boundary is a core next step.
-
-## Current limits and next priorities
-
-Caid Labs is an engineering workflow prototype and small-team persistent change system. It is not yet a production system of record for a hardware organization.
-
-| Area | Current state | Priority |
-| --- | --- | --- |
-| Engineering changes | Persistent, reviewed, revisioned, and exportable on one Node host | Connect revisions to exact CAD, firmware, BOM, requirement, and test versions |
-| Product graph | Typed, navigable synthetic rover graph | Add stable artifact identities and incremental synchronization from authoritative tools |
-| Impact analysis | Explicit sample relationships and guarded advisory reasoning | Drive impact from confirmed interfaces and dependency rules before agent suggestions |
-| Evidence | Structured source, method, conditions, result, margin, and limitations | Ingest signed or checksummed results from real test and simulation systems |
-| Agents | Provider abstraction with visible sample/live boundaries | Run agents over revision-scoped real product data and return source-linked claims |
-| Access control | Authenticated change API with author/reviewer separation | Add organization tenancy, SSO, MFA, product roles, recovery, and external-collaborator policies |
-| Hosting | SQLite on one persistent Node host | Replace SQLite with a managed transactional database for Vercel or multi-instance deployment |
-| Integrations | Server adapters for inference and optional OpenCAD | Add production CAD, ECAD, Git, BOM/ERP, PLM, chat, and test connectors |
-
-Authentication currently protects `/api/changes` only. The sample graph and inference endpoints retain their existing access behavior. Do not load confidential engineering data until deployment-wide authorization and the required organizational controls are in place.
-
-## Local development
-
-Requirements:
-
-- Node.js 22.13 or newer
-- Python 3 for the Product validation pipeline
-- `openssl` or another secure random-token generator for initial workspace setup
-
-Install and start the application:
-
-```bash
+```sh
 npm ci
 cp .env.example .env.local
 npm run dev
 ```
 
-The product graph works without provider credentials in explicitly labeled deterministic sample mode.
+Open `http://localhost:3000`. To retain a previous browser workspace stored at `http://127.0.0.1:5173`, use `npm run dev -- --hostname 127.0.0.1 --port 5173` after stopping the earlier app at that address. Browser drafts remain tied to their exact browser and origin.
 
-To initialize the persistent change workspace, add a random setup secret to `.env.local` before starting the server:
+Set `ANTHROPIC_API_KEY` server-side for live evidence → proposal → review, with at most one repair and a final review. The model is selected by `CAID_MODEL`. The workflow is bounded model execution; it does not train itself, operate hardware, or grant release authority.
 
-```dotenv
-FORMA_CHANGE_SETUP_TOKEN=replace-with-at-least-32-random-characters
+For production on one persistent Node host:
+
+```sh
+npm run build
+npm start
 ```
 
-Generate a suitable value with `openssl rand -hex 32`. Then:
+`npm start` runs the optimized production server. Set `FORMA_CHANGE_DB` to a durable local-volume database path and `FORMA_CHANGE_ORIGIN` to the exact HTTPS origin. The database contains confidential originals and model inputs; back it up as a unit. Multiple application instances and network filesystems are unsupported by this adapter.
 
-1. Open `http://localhost:3000/changes`.
-2. Enter the setup token and create the first owner account.
-3. Remove `FORMA_CHANGE_SETUP_TOKEN` after the owner exists.
-4. Sign in and create an individual account for each reviewer.
+## Identity and team membership
 
-Development data defaults to `.forma/changes.sqlite`, which is ignored by Git and survives application restarts.
+For managed email sign-in, configure both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Use a publishable or legacy anon key, never a secret/service-role key. Add the app's `/changes` URL to Supabase's allowed email redirect URLs.
 
-For a production deployment on one persistent Node host, also configure:
+The browser requests the email sign-in link. The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. A verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
 
-```dotenv
-FORMA_CHANGE_DB=/absolute/path/on-a-durable-volume/changes.sqlite
-FORMA_CHANGE_ORIGIN=https://your-exact-public-origin.example
-```
+Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first complete email sign-in, then submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
 
-Serve production traffic through HTTPS. Do not place the SQLite database on a network filesystem or run multiple application instances against separate copies.
+All engineering APIs share this identity boundary. Analysis runs are private to their submitting member. Published change drafts, original sources, and revisions are shared with the deployment's members. This adapter hosts **one team per database**; organization tenancy, SSO/MFA policy, managed transactional storage, and operational deployment remain separate production work.
 
-See [Persistent engineering change workflow](docs/persistent-change-workflow.md) for the complete storage, security, review, and trust boundaries.
+## Sources and execution
 
-## Optional inference providers
+Live input limits are defined in `workspace/src/analysis-limits.ts`: eight sources, 10 MB per file, 5 MB per image, and 24 MB total; PDFs are bounded to 30 pages and 120,000 text characters. Originals are hashed and stored once by content, with immutable references from each change. PDF text is re-parsed from original bytes on the server. Image interpretations and OCR remain unverified observations.
 
-Provider credentials remain server-side. The browser never receives provider URLs or tokens.
+Browser IndexedDB retains local drafts and their originals. Shared changes and model runs use the same durable database, with separate namespaced tables. Sharing is idempotent; retrying the same handoff returns its existing change. Model-run idempotency is scoped to the signed-in member. Cancellation and restart preserve inputs without silently repeating paid work.
 
-For Hugging Face Inference Providers:
-
-```dotenv
-FORMA_INFERENCE_PROVIDER=huggingface
-HF_TOKEN=your-server-only-token
-```
-
-The token needs **Make calls to Inference Providers** permission. NVIDIA Build, local NIM, NemoClaw, and OpenCAD configuration are documented in:
-
-- [Inference architecture](docs/inference-architecture.md)
-- [OpenCAD integration](docs/opencad-integration.md)
-
-Never commit `.env.local`, provider tokens, setup secrets, or hosting credentials.
+Stage timings, token usage, model identity, harness version, source hashes, and failures are recorded. These are execution records, not an engineering accuracy or general speed benchmark.
 
 ## Verification
 
-Run the frontend, domain, workflow, and Product validation checks:
-
-```bash
-npm run lint
-node --test tests/change-workflow.test.cjs tests/revision-approval.test.cjs
-npm run build -- --webpack
-npx tsc --noEmit
-node scripts/verify-change-http.mjs
-
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python product_pipeline/validate.py \
-  --no-quarantine product_pipeline/dataset/products/*.json
+```sh
+npm run check
 ```
 
-The production build generates Next.js route types used by the standalone TypeScript check. Run the commands in this order on a fresh checkout. The current `next/font` configuration also downloads Geist during the build, so the first build requires access to `fonts.googleapis.com`. `verify-change-http.mjs` then starts an isolated local server with disposable storage.
+This runs domain/store tests, workspace tests, analysis tests, lint, the production build, and production HTTP integration checks with disposable storage and test identities. CI runs the same command. The tests cover the two graph/source regressions, proposal handoff, original-file preservation, stale baselines, review/evidence invalidation, immutable revisions, source access, and analysis ownership. Live provider and real Supabase sessions require separate configured verification.
 
-## Repository map
+The current font setup downloads Geist on the first production build. PDF/OCR workers are copied from pinned dependencies and served locally; no separate frontend install is performed during the build.
 
-```text
-app/changes/             Persistent change, evidence, review, and revision UI
-app/graph-workspace.tsx  Product graph and guided engineering demonstration
-app/api/changes/         Authenticated change-workflow API
-lib/changes/             Change domain model and transactional SQLite store
-lib/                     Product, agent, inference, scanner, and OpenCAD adapters
-product_pipeline/        Canonical Product schema, generation, and validation
-synthetic-assets/        Explicitly synthetic rover fixtures and evidence
-tests/                   Change and revision behavior tests
-docs/                    Architecture, hosting, inference, OpenCAD, and test guidance
-```
+## Hosting and adapters
 
-## Vercel deployment
+Vercel serves the explicitly labeled browser preview while the durable SQLite adapter is unavailable there. Shared changes and live analysis refuse ephemeral serverless storage. Enabling those capabilities on Vercel requires a managed transactional store and a durable worker while preserving the existing gates.
 
-The current Vercel configuration hosts the product graph and can use Hugging Face when `HF_TOKEN` is configured. It does **not** host the persistent change workflow because serverless function-local storage is not durable shared storage. `/changes` returns an unavailable response there by design, and the hosted homepage remains the graph experience.
+The older Hugging Face/NVIDIA/local inference and optional OpenCAD adapters remain available behind the shared authentication boundary. Their synthetic Product pipeline and geometry realization do not replace measured verification or independent review. See `docs/inference-architecture.md`, `docs/opencad-integration.md`, and `docs/persistent-change-workflow.md`.
 
-Before enabling persistent changes on Vercel, replace the SQLite adapter with a managed transactional database while preserving server authorization, version checks, evidence invalidation, immutable revision snapshots, and atomic product-head updates.
+## Source ownership
 
-## Product principle
+- `lib/changes/model.ts`, `store.ts`: change invariants, membership, source storage, and revision authority.
+- `lib/changes/proposal.ts`: validated proposal handoff and revision-to-graph projection.
+- `lib/changes/http.ts`: shared identity, origin, and request boundaries.
+- `lib/analysis.server.ts`: per-member model dispatch; `workspace/server/harness.mjs` owns bounded execution.
+- `workspace/src/`: objective, file intake, proposal editing, and graph components inside Next.js.
+- `app/workspace`, `app/changes`, `app/graph`: views over preparation and the same reviewed product history.
 
-CAD tools create geometry. Git stores code. ERP manages purchasing. Chat enables conversation. Caid Labs turns their fragmented output into coordinated engineering decisions and a trustworthy product history.
-
-Better hardware starts with better engineering software.
+General-Hardware informs evidence-gap presentation and bounded execution policy. Payment, research, and packet-order infrastructure remains outside this workspace.

@@ -1,7 +1,8 @@
+import type { Item, Link } from "./workflow";
 import { z } from "zod";
 import { ARTIFACT_CATEGORIES } from "./product-types.ts";
 const short = z.string().trim().min(1).max(4000);
-const id = z.string().regex(/^[\w:-]{1,100}$/);
+const id = z.string().regex(/^[\w:-]{1,80}$/);
 export const categories = ARTIFACT_CATEGORIES.filter((c) => c !== "agents");
 export const Evidence = z
   .object({
@@ -78,7 +79,14 @@ export const CritiqueResult = z
   .strict();
 export type EvidenceData = z.infer<typeof EvidenceResult>;
 export type ProposalData = z.infer<typeof ProposalResult>;
+export type AnalysisBaseline = {
+  product: string;
+  revision: number;
+  items: Item[];
+  links: Link[];
+};
 export type RunResult = {
+  baseline?: AnalysisBaseline;
   id: string;
   status: string;
   stage: string;
@@ -133,17 +141,43 @@ export function verifyEvidence(
 export function verifyProposal(
   value: unknown,
   evidence: EvidenceData,
+  baseline?: AnalysisBaseline,
 ): ProposalData {
   const data = ProposalResult.parse(value),
     refs = new Set(evidence.evidence.map((e) => e.id)),
     items = new Set(data.items.map((i) => i.id));
   if (items.size !== data.items.length)
     throw new Error("Duplicate artifact ID.");
+  for (const item of baseline?.items ?? []) items.add(item.id);
   const links = new Set<string>();
   const check = (ids: string[]) => {
     if (ids.some((i) => !refs.has(i)))
       throw new Error("Proposal cites unknown evidence.");
   };
+  if (baseline) {
+    const names = new Map(
+      baseline.items.map((item) => [item.name.trim().toLowerCase(), item.id]),
+    );
+    for (const item of data.items) {
+      const known = baseline.items.find((existing) => existing.id === item.id);
+      if (
+        (known &&
+          known.name.trim().toLowerCase() !== item.name.trim().toLowerCase()) ||
+        (!known && names.has(item.name.trim().toLowerCase()))
+      )
+        throw new Error("Existing artifact identities must be preserved.");
+    }
+    for (const link of data.links) {
+      const known = baseline.links.find((existing) => existing.id === link.id);
+      if (
+        known &&
+        (known.from !== link.from ||
+          known.to !== link.to ||
+          known.relation !== link.relation)
+      )
+        throw new Error("Existing relationship identities must be preserved.");
+    }
+  }
   for (const i of data.items) check(i.evidenceIds);
   for (const l of data.links) {
     check(l.evidenceIds);

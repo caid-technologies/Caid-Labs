@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  SESSION_COOKIE,
+  IDENTITY_COOKIE,
+  identityConfig,
+  requestUser,
+  verifiedIdentity,
+  requireOrigin,
+  readJson,
+} from "@/lib/changes/http";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { workspaceStore, WorkspaceError } from "@/lib/changes/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const cookieName = "forma_changes_session";
+const cookieName = SESSION_COOKIE;
 const response = (value: unknown, status = 200) =>
   NextResponse.json(value, {
     status,
@@ -25,13 +34,18 @@ function failure(error: unknown) {
 export async function GET(request: NextRequest) {
   try {
     const store = workspaceStore();
-    const user = store.user(request.cookies.get(cookieName)?.value || "");
+    const user = await requestUser(request, store);
     if (!user)
-      return response({ user: null, needsSetup: store.users().length === 0 });
+      return response({
+        user: null,
+        needsSetup: store.users().length === 0,
+        identity: identityConfig(),
+      });
     const id = request.nextUrl.searchParams.get("id");
     const changes = store.list();
     return response({
       user,
+      identity: identityConfig(),
       users: store.users(),
       changes,
       heads: Object.fromEntries(
@@ -44,42 +58,12 @@ export async function GET(request: NextRequest) {
     return failure(error);
   }
 }
-async function body(request: NextRequest): Promise<Record<string, unknown>> {
-  if (!request.headers.get("content-type")?.startsWith("application/json"))
-    throw new WorkspaceError("Send JSON.", 415);
-  const reader = request.body?.getReader();
-  if (!reader) throw new WorkspaceError("Missing request.");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > 128000) {
-      await reader.cancel();
-      throw new WorkspaceError("Change exceeds the 128 KB limit.", 413);
-    }
-    chunks.push(value);
-  }
-  try {
-    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      throw new Error();
-    return value;
-  } catch {
-    throw new WorkspaceError("Invalid JSON request.");
-  }
-}
 export async function POST(request: NextRequest) {
   try {
+    requireOrigin(request);
     const expectedOrigin =
       process.env.FORMA_CHANGE_ORIGIN || request.nextUrl.origin;
-    if (request.headers.get("origin") !== expectedOrigin)
-      throw new WorkspaceError(
-        "Request origin does not match the workspace.",
-        403,
-      );
-    const data = await body(request);
+    const data = await readJson(request);
     const store = workspaceStore();
     const token = request.cookies.get(cookieName)?.value || "";
     const text = (name: string, max = 4000) => {
@@ -88,6 +72,34 @@ export async function POST(request: NextRequest) {
         throw new WorkspaceError(`Invalid ${name}.`);
       return value;
     };
+    if (data.action === "supabaseSession") {
+      const accessToken = text("accessToken", 3800);
+      const identity = await verifiedIdentity(accessToken);
+      if (
+        store.users().length &&
+        !store.identityUser(identity.userId, identity.email)
+      )
+        throw new WorkspaceError(
+          "Ask the workspace owner to add your email as a member.",
+          403,
+        );
+      const result = response({ ok: true });
+      result.cookies.set(IDENTITY_COOKIE, accessToken, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: new URL(expectedOrigin).protocol === "https:",
+        path: "/",
+        maxAge: 3600,
+      });
+      return result;
+    }
+    if (data.action === "logout") {
+      store.logout(token);
+      const result = response({ ok: true });
+      for (const name of [cookieName, IDENTITY_COOKIE])
+        result.cookies.set(name, "", { path: "/", maxAge: 0 });
+      return result;
+    }
     if (data.action === "setup") {
       store.throttle("setup");
       const configured = process.env.FORMA_CHANGE_SETUP_TOKEN;
@@ -102,9 +114,17 @@ export async function POST(request: NextRequest) {
           "Workspace setup needs the setup token configured by the operator.",
           403,
         );
+      const identity =
+        identityConfig().mode === "supabase"
+          ? await verifiedIdentity(
+              request.cookies.get(IDENTITY_COOKIE)?.value || "",
+            )
+          : undefined;
       const name = text("name", 100),
-        email = text("email", 200),
-        password = text("password", 200);
+        email = identity?.email || text("email", 200),
+        password = identity
+          ? randomBytes(32).toString("hex")
+          : text("password", 200);
       store.transaction(() => {
         if (store.users().length)
           throw new WorkspaceError(
@@ -116,26 +136,22 @@ export async function POST(request: NextRequest) {
       return response({ ok: true });
     }
     if (data.action === "login") {
+      if (identityConfig().mode !== "local")
+        throw new WorkspaceError("Use managed email sign-in.", 403);
       const session = store.login(text("email", 200), text("password", 200));
       const result = response({ ok: true });
       result.cookies.set(cookieName, session, {
         httpOnly: true,
         sameSite: "strict",
         secure: new URL(expectedOrigin).protocol === "https:",
-        path: "/api/changes",
+        path: "/",
         maxAge: 8 * 3600,
       });
       return result;
     }
-    const user = store.user(token);
+    const user = await requestUser(request, store);
     if (!user)
       throw new WorkspaceError("Sign in to access the change workspace.", 401);
-    if (data.action === "logout") {
-      store.logout(token);
-      const result = response({ ok: true });
-      result.cookies.set(cookieName, "", { path: "/api/changes", maxAge: 0 });
-      return result;
-    }
     if (data.action === "addUser") {
       if (user.role !== "owner")
         throw new WorkspaceError(
@@ -147,7 +163,9 @@ export async function POST(request: NextRequest) {
           user: store.addUser(
             text("name", 100),
             text("email", 200),
-            text("password", 200),
+            identityConfig().mode === "supabase"
+              ? randomBytes(32).toString("hex")
+              : text("password", 200),
           ),
         },
         201,

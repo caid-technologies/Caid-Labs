@@ -1,3 +1,11 @@
+import { ANALYSIS_LIMITS } from "../../workspace/src/analysis-limits";
+import {
+  emptyWorkflow,
+  validateWorkflow,
+  type Item,
+  type Link,
+} from "../../workspace/src/workflow";
+import type { Brief } from "../../workspace/src/domain";
 export type Requirement = {
   id: string;
   statement: string;
@@ -22,7 +30,9 @@ export type Evidence = {
   method: string;
   limitations: string;
 };
+export type ProductGraph = { items: Item[]; links: Link[] };
 export type ChangeContent = {
+  graph?: ProductGraph;
   title: string;
   request: string;
   requirements: Requirement[];
@@ -41,6 +51,7 @@ export type Review = {
   version: number;
 };
 export type Change = {
+  proposal?: Brief;
   id: string;
   product: string;
   baseline: number;
@@ -223,8 +234,25 @@ export function parseContent(value: unknown): ChangeContent {
   )
     throw new Error("Select an existing alternative.");
   return {
+    ...(c.graph === undefined
+      ? {}
+      : {
+          graph: (() => {
+            const graph = obj(c.graph);
+            list(graph.items, 100);
+            list(graph.links, 200);
+            const w = validateWorkflow({
+              ...emptyWorkflow(),
+              items: graph.items,
+              links: graph.links,
+            });
+            if (JSON.stringify(graph).length > 100000)
+              throw new Error("Product graph is too large.");
+            return { items: w.items, links: w.links };
+          })(),
+        }),
     title: str(c.title, 200),
-    request: str(c.request),
+    request: str(c.request, ANALYSIS_LIMITS.objectiveCharacters),
     requirements,
     alternatives,
     selectedAlternative,

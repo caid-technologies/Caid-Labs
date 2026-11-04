@@ -318,3 +318,78 @@ test("malformed evidence, duplicate IDs, non-finite numbers and invalid reviewer
     /other than the author/,
   );
 });
+
+const {importProposal,revisionGraph} = require('../lib/changes/proposal.ts');
+const {createBrief} = require('../workspace/src/domain.ts');
+const {emptyWorkflow} = require('../workspace/src/workflow.ts');
+function proposalFixture() {
+  const text='The motor requires a thermal test.';
+  const brief=createBrief('Review the motor cooling',[{id:'guide',name:'guide.txt',kind:'text',mime:'text/plain',size:Buffer.byteLength(text),text,note:'Test cooling',status:'ready'}]);
+  brief.workflow={...emptyWorkflow(),proposed:'Evaluate a larger motor',items:[{id:'MOTOR',name:'Motor',revision:'A',description:'Baseline motor',sourceIds:['guide']}],links:[]};
+  return {brief,files:[{id:'guide',name:'guide.txt',kind:'text',mime:'text/plain',data:Buffer.from(text).toString('base64'),text:'untrusted client text'}]};
+}
+test('proposal handoff preserves original sources and requires measured evidence before review',async t=>{
+  const f=fixture(t);const {brief,files}=proposalFixture();
+  const c=await importProposal(f.store,f.author,'motor-product',brief,files);
+  assert.equal(c.content.requirements.length,0);assert.equal(c.content.evidence.length,0);assert.equal(c.reviews.length,0);
+  assert.equal(c.content.alternatives[0].artifacts[0].after,'Evaluate a larger motor');
+  assert.equal(c.proposal.sources[0].text,'The motor requires a thermal test.');
+  assert.throws(()=>f.submit(c),/measurable requirement/);
+  const bytes=f.store.db.prepare('SELECT bytes,sha256 FROM sources WHERE change_id=?').get(c.id);
+  assert.equal(Buffer.from(bytes.bytes).toString(),c.proposal.sources[0].text);
+  assert.equal(bytes.sha256,crypto.createHash('sha256').update(bytes.bytes).digest('hex'));
+  assert.equal((await importProposal(f.store,f.author,'motor-product',brief,files)).id,c.id);
+  const prepared=f.store.mutate(f.author,c.id,c.version,'edit',{content:{...f.content,graph:c.content.graph}});
+  const saved=f.store.mutate(f.author,c.id,f.approve(f.submit(prepared)).version,'save',{});
+  const revision=f.store.revisions().find(r=>r.changeId===saved.id);
+  assert.equal(revisionGraph(revision).items.find(i=>i.id==='MOTOR').description,'M2');
+  assert.equal(revisionGraph(revision).revision,saved.revision);
+  assert.equal(revision.snapshot.proposal.sources[0].name,'guide.txt');
+  assert.throws(()=>f.store.mutate(f.author,saved.id,saved.version,'edit',{content:f.content}),/immutable/);
+});
+test('changing a reviewed graph invalidates evidence and reviewer decisions', t=>{
+  const f=fixture(t);let c=f.create();
+  c=f.approve(f.submit(c));
+  c=f.store.mutate(f.author,c.id,c.version,'edit',{content:{...c.content,graph:{items:[{id:'MOTOR',name:'Motor',revision:'A',description:'Different cooling path'}],links:[]}}});
+  assert.deepEqual(c.content.evidence,[]);assert.deepEqual(c.reviews,[]);assert.equal(c.status,'draft');
+});
+test('proposal import rejects missing or substituted source identities without a partial record',async t=>{
+  const f=fixture(t);const {brief,files}=proposalFixture();
+  await assert.rejects(importProposal(f.store,f.author,'motor-product',brief,[{...files[0],id:'other'}]),/manifest/);
+  assert.equal(f.store.list().length,0);assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM sources').get().n,0);
+});
+
+test('managed identities bind only to allowed members and cannot take over an existing binding',t=>{
+ const f=fixture(t);
+ assert.equal(f.store.identityUser('outsider','outside@example.test'),undefined);
+ assert.equal(f.store.identityUser('verified-owner',f.author.email).id,f.author.id);
+ assert.equal(f.store.identityUser('verified-owner','changed-email@example.test').id,f.author.id);
+ assert.throws(()=>f.store.identityUser('different-subject',f.author.email),/another identity/);
+});
+test('stale graph-originated proposals cannot silently adopt a newer product baseline',async t=>{
+ const f=fixture(t);const {brief,files}=proposalFixture();
+ const first=await importProposal(f.store,f.author,'motor-product',brief,files);
+ const edited=f.store.mutate(f.author,first.id,first.version,'edit',{content:{...f.content,graph:first.content.graph}});
+ const approved=f.approve(f.submit(edited));f.store.mutate(f.author,approved.id,approved.version,'save',{});
+ const stale={...brief,id:crypto.randomUUID(),product:{id:'motor-product',baseline:0}};
+ await assert.rejects(importProposal(f.store,f.author,'motor-product',stale,files),/baseline changed/);
+ assert.equal(f.store.list().length,1);
+});
+
+test('source originals are deduplicated and inherited by subsequent product changes',async t=>{
+ const f=fixture(t);const {brief,files}=proposalFixture();
+ const imported=await importProposal(f.store,f.author,'motor-product',brief,files);
+ const edited=f.store.mutate(f.author,imported.id,imported.version,'edit',{content:{...f.content,graph:imported.content.graph}});
+ const approved=f.approve(f.submit(edited));f.store.mutate(f.author,approved.id,approved.version,'save',{});
+ const next=f.store.create(f.author,'motor-product',f.content);
+ assert.equal(next.proposal.sources[0].id,'guide');assert.equal(next.content.graph.items[0].id,'MOTOR');
+ assert.equal(f.store.db.prepare('SELECT count(*) as n FROM source_files').get().n,1);
+ assert.equal(f.store.db.prepare('SELECT count(*) as n FROM sources').get().n,2);
+ assert.throws(()=>f.store.mutate(f.author,next.id,next.version,'edit',{content:{...next.content,graph:{items:[{id:'MOTOR',name:'Motor',revision:'2',description:'Motor',sourceIds:['missing']}],links:[]}}}),/missing source/);
+});
+test('fabricated source quotations cannot enter the shared record',async t=>{
+ const f=fixture(t);const {brief,files}=proposalFixture();
+ brief.observations=[{id:'fake',sourceId:'guide',quote:'This hardware passed a physical test.',text:'Unsupported result'}];
+ await assert.rejects(importProposal(f.store,f.author,'motor-product',brief,files),/does not match/);
+ assert.equal(f.store.list().length,0);
+});

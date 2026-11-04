@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { readRun, feedback } from "../analysis-client";
+import { readRun, feedback, shareBrief } from "../analysis-client";
 import type { RunResult } from "../analysis-contract";
 import { WorkflowEditor, PartsEditor } from "./WorkflowEditor";
 import { emptyWorkflow } from "../workflow";
@@ -54,6 +54,25 @@ export function BriefView({
   onBack: () => void;
   onDelete: () => void;
 }) {
+  const [product, setProduct] = useState(brief.product?.id ?? "");
+  const [sharing, setSharing] = useState(false);
+  const [shared, setShared] = useState<string | undefined>(
+    brief.sharedChange?.id,
+  );
+  const [shareError, setShareError] = useState("");
+  async function share() {
+    setSharing(true);
+    setShareError("");
+    try {
+      const result = await shareBrief(brief, product);
+      setShared(result.id);
+      onChange({ ...brief, sharedChange: { id: result.id, product } });
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : "Sharing failed.");
+    } finally {
+      setSharing(false);
+    }
+  }
   const change = (patch: Partial<Brief>) =>
     onChange({
       ...brief,
@@ -99,6 +118,46 @@ export function BriefView({
                 "Your inputs, organized for review. Everything here is editable."}
           </p>
         </div>
+        <section className="proposal-handoff" aria-label="Shared change review">
+          <h2>Continue with your team</h2>
+          <p>
+            Share the proposal and original sources as a change draft. Measured
+            evidence and independent approval are recorded in the shared review.
+          </p>
+          <label>
+            Product ID{" "}
+            <input
+              disabled={!!brief.product || !!shared}
+              value={product}
+              pattern="[a-zA-Z0-9_-]{1,80}"
+              maxLength={80}
+              onChange={(e) => setProduct(e.target.value)}
+              placeholder="For example, air-monitor"
+            />
+          </label>
+          <button
+            className="primary-button"
+            disabled={
+              !!shared || sharing || !/^[a-zA-Z0-9_-]{1,80}$/.test(product)
+            }
+            onClick={() => void share()}
+          >
+            {sharing ? "Sharing…" : "Send to shared review"}
+          </button>
+          {shared && (
+            <p>
+              Local edits remain private.{" "}
+              <a href={`/changes?id=${shared}`}>
+                Continue in the shared change →
+              </a>
+            </p>
+          )}
+          {shareError && (
+            <p role="alert">
+              {shareError} <a href="/changes">Sign in</a>
+            </p>
+          )}
+        </section>
         {brief.analysis && <AnalysisDetails runId={brief.analysis.runId} />}
         {errors.length > 0 && (
           <p role="alert" className="error-text">

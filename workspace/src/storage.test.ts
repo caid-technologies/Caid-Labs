@@ -1,6 +1,6 @@
 import { IDBFactory, IDBObjectStore as FakeObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createBrief, type Source } from "./domain";
+import { createBrief, replaceBriefSource, sourceContext, type Source } from "./domain";
 import { createBriefStore } from "./storage";
 
 const fixture = (): Source => ({
@@ -156,4 +156,16 @@ describe("browser workspace storage", () => {
     });
     await expect(store.listBriefs()).rejects.toThrow(/unsupported format/);
   });
+});
+
+it('persists source annotations edited from a saved product graph', async () => {
+  const factory = new IDBFactory();
+  const store = createBriefStore(factory);
+  const brief = createBrief('Saved product', [fixture()]);
+  await store.saveBrief(brief);
+  const owner = sourceContext(undefined,brief,true)!;
+  await store.saveBrief(replaceBriefSource(owner,{...owner.sources[0],note:'Edited through graph'}));
+  const [reopened] = await createBriefStore(factory).listBriefs();
+  expect(reopened.sources[0].note).toBe('Edited through graph');
+  expect(reopened.observations[0].text).toContain('Edited through graph');
 });

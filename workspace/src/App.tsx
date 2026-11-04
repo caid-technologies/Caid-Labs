@@ -1,3 +1,4 @@
+"use client";
 import {
   analysisStatus,
   analysisFingerprint,
@@ -7,7 +8,7 @@ import {
   briefFromRun,
 } from "./analysis-client";
 import { generateProposal } from "./proposal";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -23,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import type { Brief, Draft, Source } from "./domain";
-import { draftForArtifact, replaceBriefSource } from "./domain";
+import { draftForArtifact, replaceBriefSource, sourceContext, removeDraftSource } from "./domain";
 import {
   commitBrief,
   deleteBrief,
@@ -51,10 +52,10 @@ const AssemblyGraph = lazy(() =>
 const EMPTY_DRAFT: Draft = { request: "", sources: [] };
 // The hosted preview has no authenticated analysis service yet. Never imply
 // that its browser-only drafting is the live Anthropic workflow.
-const HOSTED_PREVIEW = import.meta.env.VITE_CAID_HOSTED_PREVIEW === "1";
+
 type SaveState = "loading" | "saving" | "saved" | "error";
 
-export default function App() {
+export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedPreview?: boolean }) {
   const [sourcePage, setSourcePage] = useState<number | undefined>();
   const openSource = (id: string, page?: number) => {
     setSourcePage(page);
@@ -69,21 +70,23 @@ export default function App() {
   const [saveState, setSaveState] = useState<SaveState>("loading");
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [failedSaveCount, setFailedSaveCount] = useState(0);
   const [connection, setConnection] = useState<{
     configured: boolean;
     model: string;
   } | null>(null);
+  const [connectionMessage,setConnectionMessage]=useState("Checking sign-in and analysis connection…");
   const [runId, setRunId] = useState<string | null>(null);
-  const [pendingAnalysis, setPendingAnalysis] = useState(false);
-  useEffect(() => {
-    if (HOSTED_PREVIEW) return;
-    void analysisStatus()
-      .then(setConnection)
-      .catch(() => setConnection(null));
-    try {
-      setPendingAnalysis(!!localStorage.getItem("caid-pending-analysis"));
-    } catch {}
-  }, []);
+  const [pendingAnalysis, setPendingAnalysis] = useState(() => {try {return !!localStorage.getItem("caid-pending-analysis");} catch {return false;}});
+  const checkConnection=useCallback(()=>analysisStatus().then(connection=>{
+    setConnection(connection);
+    setConnectionMessage(connection.configured ? '' : 'Anthropic is not configured on this server. Your local inputs are retained.');
+  }).catch(error=>{
+    setConnection(null);
+    setConnectionMessage(error instanceof Error ? error.message : 'Analysis is unavailable. Your local inputs are retained.');
+  }),[]);
+  useEffect(()=>{if(!HOSTED_PREVIEW) void checkConnection();},[HOSTED_PREVIEW,checkConnection]);
   const [dragging, setDragging] = useState(false);
   const [about, setAbout] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Brief | null>(null);
@@ -122,12 +125,11 @@ export default function App() {
   const saveVersion = useRef(0);
   const failedSaves = useRef(new Map<string, () => Promise<void>>());
   const initialDraft = useRef(true);
+  const baselineApplied = useRef(false);
   const activeBrief = briefs.find((brief) => brief.id === activeId);
   const graphBrief = briefs.find((b) => b.id === graphId) ?? briefs[0];
-  const sources =
-    activeBrief?.sources ??
-    (view === "Product graph" && !example ? graphBrief?.sources : undefined) ??
-    draft.sources;
+  const sourceOwner = sourceContext(activeBrief, graphBrief, view === "Product graph" && !example);
+  const sources = sourceOwner?.sources ?? draft.sources;
   const selectedSource = sources.find((source) => source.id === sourceId);
 
   useEffect(() => {
@@ -152,6 +154,37 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!ready) return;
+    const params = new URLSearchParams(location.search);
+    const product = params.get('product');
+    if (!product || baselineApplied.current) return;
+    let cancelled = false;
+    async function loadBaseline() {
+      await Promise.resolve();
+      if (draft.product && (draft.product.id !== product || String(draft.product.baseline) !== params.get('revision'))) throw new Error('Your unfinished objective belongs to another product or revision. Save or finish it before starting from this graph.');
+      const response = await fetch(`/api/products?product=${encodeURIComponent(product!)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const baseline = data.products.find((p: {product:string})=>p.product===product);
+      if (!baseline) throw new Error('This product has no saved revision.');
+      if (params.get('revision') !== String(baseline.revision)) throw new Error('This product changed. Open its latest graph to start a proposal.');
+      const sources:Source[] = await Promise.all(baseline.sources.map(async (source:Source)=>{
+        const file = await fetch(`/api/sources?change=${baseline.changeId}&source=${encodeURIComponent(source.id)}`);
+        if (!file.ok) throw new Error('A product source could not be loaded.');
+        const imported = await importFile(new File([await file.blob()],source.name,{type:source.mime}));
+        return {...imported,...source,blob:imported.blob,text:imported.text,pageTexts:imported.pageTexts};
+      }));
+      const context:Brief = {id:baseline.changeId,title:product!,request:'',sources,observations:[],nextSteps:[],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),workflow:{...emptyWorkflow(),baseline:String(baseline.revision),items:baseline.items,links:baseline.links}};
+      if (cancelled) return;
+      baselineApplied.current=true;
+      setDraft(d=>d.product && (d.product.id !== product || d.product.baseline !== baseline.revision) ? d : {...draftForArtifact(d,context,params.get('artifact') || product!),product:{id:product!,baseline:baseline.revision}});
+      setView('Objective');
+    }
+    void loadBaseline().catch(error=>{if(!cancelled)setErrors([error.message]);});
+    return ()=>{cancelled=true;};
+  }, [ready, draft.product]);
+
   function persist(operation: () => Promise<void>, key = "draft") {
     const version = ++saveVersion.current;
     setSaveState("saving");
@@ -160,11 +193,13 @@ export default function App() {
     next
       .then(() => {
         failedSaves.current.delete(key);
+        setFailedSaveCount(failedSaves.current.size);
         if (version === saveVersion.current)
           setSaveState(failedSaves.current.size ? "error" : "saved");
       })
       .catch(() => {
         failedSaves.current.set(key, operation);
+        setFailedSaveCount(failedSaves.current.size);
         if (version === saveVersion.current) setSaveState("error");
         setErrors((previous) => [
           ...new Set([
@@ -199,7 +234,7 @@ export default function App() {
   }
 
   function updateSource(source: Source) {
-    if (activeBrief) updateBrief(replaceBriefSource(activeBrief, source));
+    if (sourceOwner) updateBrief(replaceBriefSource(sourceOwner, source));
     else
       setDraft((previous) => ({
         ...previous,
@@ -265,6 +300,7 @@ export default function App() {
     setBusy("Saving review");
     const controller = new AbortController();
     draftingAbort.current = controller;
+    setDrafting(true);
     setErrors([]);
     let committing = false;
     try {
@@ -348,6 +384,7 @@ export default function App() {
     } finally {
       setRunId(null);
       draftingAbort.current = null;
+      setDrafting(false);
       busyRef.current = false;
       setBusy("");
     }
@@ -437,7 +474,7 @@ export default function App() {
             {errors.map((error, i) => (
               <p key={i}>{error}</p>
             ))}
-            {saveState === "error" && failedSaves.current.size > 0 && (
+            {saveState === "error" && failedSaveCount > 0 && (
               <button className="text-button" onClick={retrySaves}>
                 Retry saving
               </button>
@@ -567,7 +604,7 @@ export default function App() {
                 <div className="dashboard-cards">
                   <article>
                     <GitBranch size={24} />
-                    <h2>Product graph</h2>
+                    <h2>Proposal graph</h2>
                     <p>
                       Explore artifacts and dependencies. Focus a component to
                       inspect its context.
@@ -831,25 +868,7 @@ export default function App() {
                     source={source}
                     disabled={!!busy}
                     onOpen={() => openSource(source.id)}
-                    onRemove={() =>
-                      setDraft((previous) => ({
-                        ...previous,
-                        sources: previous.sources.filter(
-                          (item) => item.id !== source.id,
-                        ),
-                        workflow: previous.workflow
-                          ? {
-                              ...previous.workflow,
-                              items: previous.workflow.items.map((item) => ({
-                                ...item,
-                                sourceIds: item.sourceIds?.filter(
-                                  (id) => id !== source.id,
-                                ),
-                              })),
-                            }
-                          : undefined,
-                      }))
-                    }
+                    onRemove={() => setDraft(previous=>removeDraftSource(previous,source.id))}
                   />
                 ))}
               </div>
@@ -910,7 +929,7 @@ export default function App() {
                   </>
                 )}
               </button>
-              {busy && draftingAbort.current && (
+              {drafting && (
                 <button
                   className="text-button"
                   onClick={() => {
@@ -926,18 +945,12 @@ export default function App() {
                   ? "This preview reads source text in your browser. It does not analyze images visually or use a generative model."
                   : connection?.configured
                   ? `Anthropic · ${connection.model}. Original attachments are sent for analysis. Drafts require human review.`
-                  : "Anthropic is not connected. Your objective and attachments are saved locally."}
+                  : connectionMessage}
               </p>
               {!HOSTED_PREVIEW && !connection?.configured && (
                 <button
                   className="text-button"
-                  onClick={() =>
-                    void analysisStatus()
-                      .then(setConnection)
-                      .catch(() =>
-                        setErrors(["The analysis server is unavailable."]),
-                      )
-                  }
+                  onClick={() => void checkConnection()}
                 >
                   Check connection
                 </button>
@@ -977,7 +990,7 @@ export default function App() {
           }}
           wide
         >
-          <BriefView
+          <BriefView key={activeBrief.id}
             busy={!!busy}
             errors={errors}
             onFiles={(files) => void addFiles(files)}
@@ -1036,7 +1049,7 @@ export default function App() {
                 <dd>
                   {HOSTED_PREVIEW
                     ? "Editable reviews and original attachments are kept in this browser. Export a review to keep a separate copy."
-                    : "Editable reviews are kept in this browser. Live run snapshots and traces are retained by the local analysis service. Export a review to keep a separate copy."}
+                    : "Editable reviews are kept in this browser. Live run snapshots and traces are retained by the workspace server under your signed-in identity. Sharing a proposal preserves its originals for team review."}
                 </dd>
               </div>
               <div>
@@ -1044,7 +1057,7 @@ export default function App() {
                 <dd>
                   {HOSTED_PREVIEW
                     ? "This is a single-user browser preview. Shared team identity, authenticated approvals and hosted AI analysis are not configured. No hardware is controlled or validated."
-                    : "This is a single-user local workspace. Shared team identity, authenticated approvals and hosted operations are not configured. No hardware is controlled or validated."}
+                    : "Local drafts are private to this browser. Shared changes use signed-in membership and independent review. Product graphs display saved revisions; no hardware is controlled or validated."}
                 </dd>
               </div>
             </dl>

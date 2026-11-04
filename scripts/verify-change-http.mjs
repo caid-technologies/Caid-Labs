@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { randomBytes } from "node:crypto";
 const dir = await mkdtemp(join(tmpdir(), "forma-http-test-"));
 const socket = createServer();
@@ -15,8 +16,7 @@ const setupToken = randomBytes(32).toString("hex");
 const server = spawn(
   process.execPath,
   [
-    "node_modules/next/dist/bin/next",
-    "start",
+    "scripts/start.mjs",
     "--hostname",
     "127.0.0.1",
     "--port",
@@ -26,6 +26,9 @@ const server = spawn(
     env: {
       ...process.env,
       VERCEL: "",
+      ANTHROPIC_API_KEY:"",
+      SUPABASE_URL:"",
+      SUPABASE_PUBLISHABLE_KEY:"",
       FORMA_CHANGE_DB: join(dir, "test.sqlite"),
       FORMA_CHANGE_SETUP_TOKEN: setupToken,
       FORMA_CHANGE_ORIGIN: origin,
@@ -38,8 +41,8 @@ for (const stream of [server.stdout, server.stderr])
   stream.on("data", (data) => {
     log = (log + data).slice(-8000);
   });
-async function call(data, cookie = "", customOrigin = origin) {
-  const res = await fetch(`${origin}/api/changes`, {
+async function call(data, cookie = "", customOrigin = origin, targetOrigin = origin) {
+  const res = await fetch(`${targetOrigin}${data.action === "importProposal" ? "/api/changes/proposals" : "/api/changes"}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -54,6 +57,58 @@ async function call(data, cookie = "", customOrigin = origin) {
     cookie: res.headers.get("set-cookie")?.split(";")[0],
   };
 }
+async function verifyManagedIdentity() {
+  const identities=new Map([
+    ['owner-token',{id:'11111111-1111-4111-8111-111111111111',email:'managed-owner@example.test',email_confirmed_at:'2026-11-04'}],
+    ['member-token',{id:'22222222-2222-4222-8222-222222222222',email:'managed-member@example.test',email_confirmed_at:'2026-11-04'}],
+    ['outsider-token',{id:'33333333-3333-4333-8333-333333333333',email:'outsider@example.test',email_confirmed_at:'2026-11-04',user_metadata:{role:'owner'}}],
+  ]);
+  const issuer=createHttpServer((request,response)=>{
+    const token=request.headers.authorization?.replace('Bearer ','');
+    const identity=identities.get(token);
+    response.writeHead(identity?200:401,{'Content-Type':'application/json'});
+    response.end(JSON.stringify(identity || {message:'Invalid session'}));
+  });
+  await new Promise(resolve=>issuer.listen(0,'127.0.0.1',resolve));
+  const temporary=createServer();
+  await new Promise(resolve=>temporary.listen(0,'127.0.0.1',resolve));
+  const managedPort=temporary.address().port;
+  await new Promise(resolve=>temporary.close(resolve));
+  const managedOrigin=`http://127.0.0.1:${managedPort}`;
+  const managed=spawn(process.execPath,['scripts/start.mjs','--hostname','127.0.0.1','--port',String(managedPort)],{
+    env:{...process.env,VERCEL:'',ANTHROPIC_API_KEY:'',FORMA_CHANGE_DB:join(dir,'managed.sqlite'),FORMA_CHANGE_ORIGIN:managedOrigin,FORMA_CHANGE_SETUP_TOKEN:setupToken,SUPABASE_URL:`http://127.0.0.1:${issuer.address().port}`,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test-only'},stdio:['ignore','pipe','pipe'],
+  });
+  let output='';
+  managed.stdout.on('data',data=>{output=(output+data).slice(-4000);});managed.stderr.on('data',data=>{output=(output+data).slice(-4000);});
+  const send=(data,cookie='')=>call(data,cookie,managedOrigin,managedOrigin);
+  try {
+    let ready=false;
+    for(let i=0;i<80;i++){
+      try {ready=(await fetch(`${managedOrigin}/api/changes`)).ok;}catch{}
+      if(ready)break;
+      if(managed.exitCode!==null)throw new Error(output);
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.ok(ready,output);
+    assert.equal((await send({action:'supabaseSession',accessToken:'forged'})).status,401);
+    const session=await send({action:'supabaseSession',accessToken:'owner-token'});
+    assert.equal(session.status,200,JSON.stringify(session.data));
+    assert.equal((await send({action:'setup',setupToken,name:'Managed owner'},session.cookie)).status,200);
+    assert.equal((await send({action:'login',email:'managed-owner@example.test',password:'irrelevant'})).status,403);
+    assert.equal((await send({action:'supabaseSession',accessToken:'outsider-token'})).status,403);
+    assert.equal((await send({action:'supabaseSession',accessToken:'member-token'})).status,403);
+    assert.equal((await send({action:'addUser',name:'Managed member',email:'managed-member@example.test'},session.cookie)).status,201);
+    const member=await send({action:'supabaseSession',accessToken:'member-token'});assert.equal(member.status,200);
+    const status=await fetch(`${managedOrigin}/api/analysis/status`,{headers:{Cookie:member.cookie}});assert.equal(status.status,200);
+    assert.equal((await send({action:'addUser',name:'Escalation',email:'escalation@example.test'},member.cookie)).status,403);
+    identities.delete('member-token');
+    assert.equal((await fetch(`${managedOrigin}/api/analysis/status`,{headers:{Cookie:member.cookie}})).status,401);
+    console.log('Managed identity HTTP checks passed: remote verification, allowed membership, metadata isolation, shared API identity, revoked token, and local-password bypass rejection. Test issuer only; no emails or real Supabase calls.');
+  } finally {
+    if(managed.exitCode===null){managed.kill('SIGTERM');await new Promise(resolve=>managed.once('close',resolve));}
+    await new Promise(resolve=>issuer.close(resolve));
+  }
+}
 try {
   let ready = false;
   for (let i = 0; i < 60; i++) {
@@ -67,6 +122,8 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   assert.ok(ready, `Server failed to start. Build the app first. ${log}`);
+  const health=await (await fetch(`${origin}/api/health`)).json();
+  assert.equal(health.runtime,'unified-next');assert.ok(Number.isFinite(health.artifacts));
   assert.equal((await call({ action: "create" })).status, 401);
   assert.equal(
     (
@@ -292,6 +349,24 @@ try {
     ).status,
     413,
   );
+  const api = async (path,cookie='',options={}) => fetch(`${origin}${path}`,{...options,headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json',...options.headers}});
+  for (const path of ['/api/products','/api/sources?change=unknown&source=unknown','/api/analysis/status','/api/inference/status']) assert.equal((await api(path)).status,401,path);
+  assert.equal((await api('/api/analysis/status',login.cookie)).status,200);
+  assert.equal((await api('/api/analysis/runs/unknown',reviewerLogin.cookie)).status,404);
+  assert.equal((await api('/api/analysis/runs',login.cookie,{method:'POST',headers:{'idempotency-key':'test-request-123456789'},body:'{}'})).status,503);
+  const products=await (await api('/api/products',reviewerLogin.cookie)).json();
+  assert.equal(products.products[0].revision,saved.data.change.revision);
+  assert.equal(products.products[0].items.find(i=>i.id==='MOTOR').description,'M2');
+  const now=new Date().toISOString();
+  const text='The motor should be tested under load.';
+  const brief={id:randomBytes(16).toString('hex'),title:'Cooling proposal',request:'Review motor cooling',createdAt:now,updatedAt:now,sources:[{id:'guide',name:'guide.txt',kind:'text',mime:'text/plain',size:text.length,text:'forged text',note:'Check cooling',status:'ready'}],observations:[],nextSteps:[]};
+  const imported=await call({action:'importProposal',product:'cooling',brief,sources:[{id:'guide',name:'guide.txt',kind:'text',mime:'text/plain',data:Buffer.from(text).toString('base64'),text:'forged'}]},login.cookie);
+  assert.equal(imported.status,201,JSON.stringify(imported.data));
+  assert.equal(imported.data.change.content.evidence.length,0);
+  const original=await api(`/api/sources?change=${imported.data.change.id}&source=guide`,reviewerLogin.cookie);
+  assert.equal(original.status,200);assert.equal(await original.text(),text);
+  assert.equal((await call({action:'submit',id:imported.data.change.id,version:1},login.cookie)).status,400);
+  const localPage=await fetch(`${origin}/workspace`);assert.equal(localPage.status,200);assert.ok((await localPage.text()).includes('Objectives'));
   const logout = await call({ action: "logout" }, login.cookie);
   assert.equal(logout.status, 200);
   assert.equal(
@@ -299,8 +374,9 @@ try {
       .status,
     401,
   );
+  await verifyManagedIdentity();
   console.log(
-    "HTTP verification passed: initialization, CSRF, sessions, permissions, stale writes, review, immutable save, size limit, and logout.",
+    "HTTP verification passed: initialization, CSRF, sessions, permissions, stale writes, review, immutable save, size limit, shared analysis identity, source handoff, canonical graph, and logout.",
   );
 } finally {
   if (server.exitCode === null) {

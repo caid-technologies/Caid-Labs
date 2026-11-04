@@ -6,7 +6,7 @@ import {
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import {
   blockers,
@@ -35,13 +35,20 @@ export class ChangeStore {
     if (path !== ":memory:")
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    if (path !== ":memory:") chmodSync(path, 0o600);
+    this.db
+      .exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, role TEXT NOT NULL, password TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS identities (subject TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE REFERENCES users(id));
       CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS changes (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS heads (product TEXT PRIMARY KEY, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS revisions (product TEXT NOT NULL, number INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(product, number));
+      CREATE TABLE IF NOT EXISTS source_files (sha256 TEXT PRIMARY KEY, bytes BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS change_sources (change_id TEXT NOT NULL REFERENCES changes(id), source_id TEXT NOT NULL, mime TEXT NOT NULL, sha256 TEXT NOT NULL REFERENCES source_files(sha256), PRIMARY KEY(change_id,source_id));
+      CREATE VIEW IF NOT EXISTS sources AS SELECT s.change_id,s.source_id,s.mime,f.bytes,f.sha256 FROM change_sources s JOIN source_files f ON s.sha256=f.sha256;
+      CREATE TABLE IF NOT EXISTS imports (user_id TEXT NOT NULL, brief_id TEXT NOT NULL, digest TEXT NOT NULL, change_id TEXT NOT NULL, PRIMARY KEY(user_id,brief_id));
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, change_id TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL, version INTEGER NOT NULL);
     `);
   }
@@ -92,6 +99,33 @@ export class ChangeStore {
       .prepare("INSERT INTO users VALUES (?, ?, ?, ?, ?)")
       .run(user.id, user.name, user.email, role, encoded);
     return user;
+  }
+  identityUser(subject: string, email: string): User | undefined {
+    return this.transaction(() => {
+      const bound = this.db
+        .prepare(
+          "SELECT u.id,u.name,u.email,u.role FROM users u JOIN identities i ON u.id=i.user_id WHERE i.subject=?",
+        )
+        .get(subject) as User | undefined;
+      if (bound) return bound;
+      const user = this.users().find(
+        (u) => u.email === email.trim().toLowerCase(),
+      );
+      if (!user) return undefined;
+      if (
+        this.db
+          .prepare("SELECT subject FROM identities WHERE user_id=?")
+          .get(user.id)
+      )
+        throw new WorkspaceError(
+          "This member is linked to another identity. Ask the workspace owner.",
+          403,
+        );
+      this.db
+        .prepare("INSERT INTO identities VALUES (?,?)")
+        .run(subject, user.id);
+      return user;
+    });
   }
   throttle(bucket: string) {
     const at = Date.now();
@@ -218,18 +252,66 @@ export class ChangeStore {
       .run(change.id, actor.id, action, now(), change.version);
     return change;
   }
-  create(actor: User, product: string, content: unknown): Change {
+  create(
+    actor: User,
+    product: string,
+    content: unknown,
+    proposal?: import("../../workspace/src/domain").Brief,
+    sourceFiles: {
+      id: string;
+      mime: string;
+      data: string;
+      sha256?: string;
+    }[] = [],
+    importKey?: { briefId: string; digest: string },
+    expectedBaseline?: number,
+  ): Change {
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(product))
       throw new WorkspaceError(
         "Use a product ID containing letters, numbers, dashes, or underscores.",
       );
     return this.transaction(() => {
+      if (importKey) {
+        const previous = this.db
+          .prepare(
+            "SELECT digest,change_id FROM imports WHERE user_id=? AND brief_id=?",
+          )
+          .get(actor.id, importKey.briefId) as
+          | { digest: string; change_id: string }
+          | undefined;
+        if (previous) {
+          if (previous.digest !== importKey.digest)
+            throw new WorkspaceError(
+              "This draft has already been shared. Continue editing its shared change.",
+              409,
+            );
+          return this.get(previous.change_id);
+        }
+      }
+      if (
+        expectedBaseline !== undefined &&
+        expectedBaseline !== this.head(product)
+      )
+        throw new WorkspaceError(
+          "The product baseline changed. Open its latest graph before sharing this proposal.",
+          409,
+        );
       const parsed = parseContent(content);
+      const baseline = this.revisions().find(
+        (r) => r.product === product && r.number === this.head(product),
+      );
+      parsed.graph ??= baseline?.snapshot.content.graph;
+      if (!proposal && baseline?.snapshot.proposal)
+        proposal = {
+          ...baseline.snapshot.proposal,
+          generation: `Baseline source context from revision ${baseline.number}. ${baseline.snapshot.proposal.generation || ""}`,
+        };
       this.checkReviewers(parsed.reviewerIds, actor.id);
       const at = now();
-      return this.write(
+      const change = this.write(
         {
           id: randomUUID(),
+          ...(proposal ? { proposal } : {}),
           product,
           baseline: this.head(product),
           authorId: actor.id,
@@ -243,7 +325,60 @@ export class ChangeStore {
         actor,
         "created",
       );
+      for (const source of sourceFiles) {
+        const bytes = Buffer.from(source.data, "base64");
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        const prior =
+          baseline &&
+          (this.db
+            .prepare(
+              "SELECT sha256 FROM change_sources WHERE change_id=? AND source_id=?",
+            )
+            .get(baseline.changeId, source.id) as
+            | { sha256: string }
+            | undefined);
+        if (prior && prior.sha256 !== sha256)
+          throw new WorkspaceError(
+            "Source identity changed. Reattach the changed file with a new source ID.",
+          );
+        this.db
+          .prepare("INSERT OR IGNORE INTO source_files VALUES (?,?)")
+          .run(sha256, bytes);
+        this.db
+          .prepare("INSERT INTO change_sources VALUES (?,?,?,?)")
+          .run(change.id, source.id, source.mime, sha256);
+      }
+      if (!sourceFiles.length && baseline)
+        this.db
+          .prepare(
+            "INSERT INTO change_sources SELECT ?,source_id,mime,sha256 FROM change_sources WHERE change_id=?",
+          )
+          .run(change.id, baseline.changeId);
+      this.checkGraphSources(change.id, parsed.graph);
+      if (importKey)
+        this.db
+          .prepare("INSERT INTO imports VALUES (?,?,?,?)")
+          .run(actor.id, importKey.briefId, importKey.digest, change.id);
+      return change;
     });
+  }
+  checkGraphSources(
+    changeId: string,
+    graph: import("./model").ProductGraph | undefined,
+  ) {
+    if (!graph) return;
+    const ids = new Set(
+      (
+        this.db
+          .prepare("SELECT source_id FROM change_sources WHERE change_id=?")
+          .all(changeId) as { source_id: string }[]
+      ).map((row) => row.source_id),
+    );
+    for (const item of [...graph.items, ...graph.links])
+      if (item.sourceIds?.some((id) => !ids.has(id)))
+        throw new WorkspaceError(
+          "Product graph refers to missing source evidence.",
+        );
   }
   checkReviewers(ids: string[], author: string) {
     const users = this.users();
@@ -279,11 +414,13 @@ export class ChangeStore {
       if (action === "edit") {
         const content = parseContent(payload.content);
         this.checkReviewers(content.reviewerIds, c.authorId);
+        this.checkGraphSources(c.id, content.graph);
         const design = (v: typeof content) =>
           JSON.stringify([
             v.requirements,
             v.alternatives,
             v.selectedAlternative,
+            v.graph,
           ]);
         if (design(content) !== design(c.content) && c.content.evidence.length)
           content.evidence = [];

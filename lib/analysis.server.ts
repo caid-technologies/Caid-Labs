@@ -1,0 +1,178 @@
+import "server-only";
+import type { AnalysisBaseline } from "@/workspace/src/analysis-contract";
+import type { Revision } from "./changes/model";
+import { revisionGraph } from "./changes/proposal";
+import {
+  RunStore,
+  AnthropicProvider,
+  normalizeInput,
+  executeRun,
+} from "@/workspace/server/harness.mjs";
+import { WorkspaceError, workspaceStore } from "./changes/store";
+
+// One process owns dispatch. Durable records and ownership share the change DB.
+// Models produce advisory drafts and cannot call the revision service.
+export class AnalysisService {
+  store: RunStore;
+  provider: AnthropicProvider;
+  queue: string[] = [];
+  active = new Map<string, AbortController>();
+  constructor(
+    store = new RunStore(workspaceStore().db),
+    provider = new AnthropicProvider(),
+  ) {
+    this.store = store;
+    this.provider = provider;
+    this.store.db.exec(
+      "CREATE TABLE IF NOT EXISTS run_owners (run_id TEXT PRIMARY KEY, user_id TEXT NOT NULL)",
+    );
+    this.store.recover();
+  }
+  get(id: string, userId: string) {
+    if (
+      !this.store.db
+        .prepare("SELECT run_id FROM run_owners WHERE run_id=? AND user_id=?")
+        .get(id, userId)
+    )
+      throw new WorkspaceError("Run not found.", 404);
+    return this.store.get(id);
+  }
+  publicRun(run: ReturnType<RunStore["get"]>) {
+    if (!run) throw new WorkspaceError("Run not found.", 404);
+    const {
+      id,
+      status,
+      stage,
+      model,
+      harnessVersion,
+      inputHash,
+      error,
+      output,
+      events,
+      usage,
+    } = run;
+    return {
+      id,
+      status,
+      stage,
+      model,
+      harnessVersion,
+      inputHash,
+      error,
+      output,
+      events,
+      usage,
+      baseline: run.input.baseline,
+    };
+  }
+  async create(body: unknown, key: string | null, userId: string) {
+    if (!this.provider.key)
+      throw new WorkspaceError(
+        "Anthropic is not connected. Your inputs are retained. No sample result was substituted.",
+        503,
+      );
+    if (!key || !/^[-\w]{16,100}$/.test(key))
+      throw new WorkspaceError("A valid request identity is required.");
+    const input: Awaited<ReturnType<typeof normalizeInput>> & {
+      baseline?: AnalysisBaseline;
+    } = await normalizeInput(body);
+    const reference = (body as { product?: { id: string; baseline: number } })
+      ?.product;
+    if (reference) {
+      if (
+        typeof reference.id !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,80}$/.test(reference.id) ||
+        !Number.isSafeInteger(reference.baseline)
+      )
+        throw new WorkspaceError("Invalid product baseline.");
+      const head = this.store.db
+        .prepare("SELECT revision FROM heads WHERE product=?")
+        .get(reference.id);
+      if (!head || head.revision !== reference.baseline)
+        throw new WorkspaceError(
+          "The product baseline changed. Open its latest graph before analysis.",
+          409,
+        );
+      const row = this.store.db
+        .prepare("SELECT data FROM revisions WHERE product=? AND number=?")
+        .get(reference.id, reference.baseline) as { data: string } | undefined;
+      if (!row) throw new WorkspaceError("Product baseline not found.", 404);
+      const revision = JSON.parse(row.data) as Revision;
+      const graph = revisionGraph(revision);
+      const sourceIds = new Set(input.sources.map((source) => source.id));
+      input.baseline = {
+        product: reference.id,
+        revision: reference.baseline,
+        items: graph.items.map((item) => ({
+          ...item,
+          sourceIds: item.sourceIds?.filter((id) => sourceIds.has(id)),
+        })),
+        links: graph.links.map((link) => ({
+          ...link,
+          sourceIds: link.sourceIds?.filter((id) => sourceIds.has(id)),
+        })),
+      };
+      for (const source of input.sources) {
+        const original = this.store.db
+          .prepare(
+            "SELECT sha256 FROM sources WHERE change_id=? AND source_id=?",
+          )
+          .get(revision.changeId, source.id);
+        if (original && original.sha256 !== source.sha256)
+          throw new WorkspaceError(
+            "A baseline source changed. Reattach it with a new source identity.",
+          );
+      }
+    }
+    // Scope idempotency to the authenticated actor and check admission after parsing.
+    const requestKey = `${userId}:${key}`;
+    const existing = this.store.db
+      .prepare("SELECT id FROM analysis_runs WHERE requestKey=?")
+      .get(requestKey);
+    if (existing)
+      return this.store.create(input, requestKey, this.provider.model);
+    if (this.queue.length >= 3)
+      throw new WorkspaceError("Analysis queue is full. Retry later.", 429);
+    this.store.db.exec("BEGIN IMMEDIATE");
+    let run;
+    try {
+      run = this.store.create(input, requestKey, this.provider.model);
+      this.store.db
+        .prepare("INSERT INTO run_owners VALUES (?,?)")
+        .run(run.id, userId);
+      this.store.db.exec("COMMIT");
+    } catch (error) {
+      this.store.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.queue.push(run.id);
+    void this.pump();
+    return run;
+  }
+  async pump() {
+    if (this.active.size) return;
+    const id = this.queue.shift();
+    if (!id) return;
+    const controller = new AbortController();
+    this.active.set(id, controller);
+    try {
+      await executeRun(this.store, id, this.provider, controller.signal);
+    } finally {
+      this.active.delete(id);
+      void this.pump();
+    }
+  }
+  cancel(id: string, userId: string) {
+    const run = this.get(id, userId);
+    this.queue = this.queue.filter((queued) => queued !== id);
+    this.active.get(id)?.abort(new Error("Cancelled by user."));
+    if (run.status === "queued")
+      this.store.state(id, "cancelled", "Cancelled", "Cancelled by user.");
+    return this.store.get(id);
+  }
+}
+declare global {
+  var caidAnalysis: AnalysisService | undefined;
+}
+export const analysisService = () =>
+  (globalThis.caidAnalysis ??= new AnalysisService());

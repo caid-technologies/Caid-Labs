@@ -70,7 +70,7 @@ export function AssemblyGraph({
   onPropose?: (name: string) => void;
   sample?: boolean;
 }) {
-  const [focused, setFocused] = useState<string | null>(null),
+  const [focusedId, setFocused] = useState<string | null>(null),
     [categories, setCategories] = useState<string[]>(
       Object.keys(CATEGORY_META),
     ),
@@ -167,17 +167,18 @@ export function AssemblyGraph({
     );
     return { artifacts, relations };
   }, [workflow.items, workflow.links, sources, sample]);
-  const visible = data.artifacts.filter((a) => categories.includes(a.category)),
-    ids = new Set(visible.map((a) => a.id));
-  const relations = data.relations.filter(
-    (l) => ids.has(l.source) && ids.has(l.target) && edgeKinds.includes(l.kind),
-  );
-  const neighbors = new Set([
+  const visible = useMemo(()=>data.artifacts.filter(a=>categories.includes(a.category)),[data.artifacts,categories]);
+  const relations = useMemo(()=>{
+    const ids=new Set(visible.map(a=>a.id));
+    return data.relations.filter(l=>ids.has(l.source)&&ids.has(l.target)&&edgeKinds.includes(l.kind));
+  },[visible,data.relations,edgeKinds]);
+  const focused = visible.some(a=>a.id===focusedId) ? focusedId : null;
+  const neighbors = useMemo(()=>new Set([
     ...(focused ? [focused] : []),
     ...relations
       .filter((l) => l.source === focused || l.target === focused)
       .flatMap((l) => [l.source, l.target]),
-  ]);
+  ]),[focused,relations]);
   const part = data.artifacts.find((a) => a.id === focused);
   const restore = useCallback(() => {
     setFocused(null);
@@ -194,9 +195,6 @@ export function AssemblyGraph({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [restore]);
-  useEffect(() => {
-    if (focused && !visible.some((a) => a.id === focused)) restore();
-  }, [focused, visible, restore]);
   const select = (id: string) => {
     if (id === focused) {
       restore();
@@ -229,7 +227,7 @@ export function AssemblyGraph({
       },
       { duration: 200 },
     );
-  }, [focused]);
+  }, [focused,visible,neighbors]);
   const nodes: Node[] = visible.map((a) => ({
     id: a.id,
     type: "artifact",

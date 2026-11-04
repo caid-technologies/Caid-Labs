@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { ANALYSIS_LIMITS } from "@/workspace/src/analysis-limits";
+import { PartsEditor } from "@/workspace/src/components/WorkflowEditor";
+import { emptyWorkflow } from "@/workspace/src/workflow";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   blockers,
@@ -12,6 +15,7 @@ import {
   type User,
 } from "@/lib/changes/model";
 import "./workspace.css";
+import "@/workspace/src/styles.css";
 import { Input, Section } from "./ui";
 import {
   RequirementFields,
@@ -20,6 +24,11 @@ import {
 } from "./design-fields";
 
 type Snapshot = {
+  identity?: {
+    mode: "local" | "supabase";
+    url?: string;
+    publishableKey?: string;
+  };
   user: User | null;
   needsSetup?: boolean;
   users?: User[];
@@ -40,6 +49,7 @@ export default function ChangeWorkspace() {
   const [viewVersion, setViewVersion] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [emailLink, setEmailLink] = useState(false);
   const [newChange, setNewChange] = useState(false);
   const change = snapshot?.changes?.find((c) => c.id === selected);
   const user = snapshot?.user;
@@ -85,6 +95,81 @@ export default function ChangeWorkspace() {
     window.addEventListener("popstate", load);
     return () => window.removeEventListener("popstate", load);
   }, []);
+  const signedInUserId = snapshot?.user?.id;
+  const identityUrl = snapshot?.identity?.url;
+  const identityKey = snapshot?.identity?.publishableKey;
+  useEffect(() => {
+    if (!identityUrl || !identityKey) return;
+    let current = true;
+    let unsubscribe: (() => void) | undefined;
+    void import("@supabase/supabase-js").then(({ createClient }) => {
+      const client = createClient(identityUrl, identityKey);
+      const subscription = client.auth.onAuthStateChange((_event, session) => {
+        if (!session?.access_token) return;
+        void fetch("/api/changes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "supabaseSession",
+            accessToken: session.access_token,
+          }),
+        })
+          .then(async (response) => {
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error);
+            const fresh = await fetch(
+              `/api/changes${selected ? `?id=${encodeURIComponent(selected)}` : ""}`,
+              { cache: "no-store" },
+            );
+            const data = await fresh.json();
+            if (!fresh.ok) throw new Error(data.error);
+            if (current) {
+              setSnapshot(data);
+              if (!signedInUserId && data.user) {
+                const found = data.changes?.find(
+                  (change: Change) => change.id === selected,
+                );
+                if (found) {
+                  setDraft(found.content);
+                  setProduct(found.product);
+                  setViewVersion(found.version);
+                }
+              }
+            }
+          })
+          .catch((error) => {
+            if (current) setError(error.message);
+          });
+      });
+      unsubscribe = () => subscription.data.subscription.unsubscribe();
+      if (!current) unsubscribe();
+    });
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
+  }, [identityUrl, identityKey, signedInUserId, selected]);
+  async function emailSignIn(email: string) {
+    if (!identityUrl || !identityKey) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { createClient } = await import("@supabase/supabase-js");
+      const client = createClient(identityUrl, identityKey);
+      const { error } = await client.auth.signInWithOtp({
+        email,
+        options: { emailRedirectTo: `${location.origin}/changes` },
+      });
+      if (error) throw error;
+      setEmailLink(true);
+    } catch (error) {
+      setError(
+        error instanceof Error ? error.message : "Could not send sign-in link.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (dirty) event.preventDefault();
@@ -139,6 +224,12 @@ export default function ChangeWorkspace() {
         history.replaceState(null, "", `/changes?id=${c.id}`);
       }
       if (action === "logout") {
+        if (identityUrl && identityKey) {
+          const { createClient } = await import("@supabase/supabase-js");
+          await createClient(identityUrl, identityKey).auth.signOut({
+            scope: "local",
+          });
+        }
         setSelected("");
         setDraft(emptyContent());
         setDirty(false);
@@ -269,69 +360,100 @@ export default function ChangeWorkspace() {
                 ? "The server operator supplies a setup token. This creates the first owner account."
                 : "Your reviews are recorded against your signed-in account."}
             </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send(snapshot.needsSetup ? "setup" : "login", {
-                  name: field(e, "name"),
-                  email: field(e, "email"),
-                  password: field(e, "password"),
-                  setupToken: field(e, "setupToken"),
-                });
-              }}
-            >
-              {snapshot.needsSetup && (
-                <>
+            {snapshot.identity?.mode === "supabase" && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void emailSignIn(field(e, "managedEmail"));
+                }}
+              >
+                <label>
+                  Email
+                  <input
+                    name="managedEmail"
+                    type="email"
+                    required
+                    autoComplete="email"
+                  />
+                </label>
+                <button disabled={busy}>Email sign-in link</button>
+                {emailLink && (
+                  <p role="status">
+                    Check your email, then return here to complete sign-in.
+                  </p>
+                )}
+              </form>
+            )}
+            {(snapshot.identity?.mode !== "supabase" ||
+              snapshot.needsSetup) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void send(snapshot.needsSetup ? "setup" : "login", {
+                    name: field(e, "name"),
+                    email: field(e, "email"),
+                    password: field(e, "password"),
+                    setupToken: field(e, "setupToken"),
+                  });
+                }}
+              >
+                {snapshot.needsSetup && (
+                  <>
+                    <label>
+                      Your name
+                      <input
+                        name="name"
+                        required
+                        maxLength={100}
+                        autoComplete="name"
+                      />
+                    </label>
+                    <label>
+                      Setup token
+                      <input
+                        name="setupToken"
+                        type="password"
+                        required
+                        autoComplete="off"
+                      />
+                    </label>
+                  </>
+                )}
+                <label>
+                  Email
+                  <input
+                    name="email"
+                    type="email"
+                    required
+                    autoComplete="username"
+                  />
+                </label>
+                {snapshot.identity?.mode !== "supabase" && (
                   <label>
-                    Your name
+                    Password
                     <input
-                      name="name"
-                      required
-                      maxLength={100}
-                      autoComplete="name"
-                    />
-                  </label>
-                  <label>
-                    Setup token
-                    <input
-                      name="setupToken"
+                      name="password"
                       type="password"
                       required
-                      autoComplete="off"
+                      minLength={snapshot.needsSetup ? 12 : undefined}
+                      maxLength={200}
+                      autoComplete={
+                        snapshot.needsSetup
+                          ? "new-password"
+                          : "current-password"
+                      }
                     />
                   </label>
-                </>
-              )}
-              <label>
-                Email
-                <input
-                  name="email"
-                  type="email"
-                  required
-                  autoComplete="username"
-                />
-              </label>
-              <label>
-                Password
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  minLength={snapshot.needsSetup ? 12 : undefined}
-                  maxLength={200}
-                  autoComplete={
-                    snapshot.needsSetup ? "new-password" : "current-password"
-                  }
-                />
-              </label>
-              <button className="cw-primary" disabled={busy}>
-                {busy
-                  ? "Working…"
-                  : snapshot.needsSetup
-                    ? "Create owner account"
-                    : "Sign in"}
-              </button>
-            </form>
+                )}
+                <button className="cw-primary" disabled={busy}>
+                  {busy
+                    ? "Working…"
+                    : snapshot.needsSetup
+                      ? "Create owner account"
+                      : "Sign in"}
+                </button>
+              </form>
+            )}
           </section>
         )}
         {user && (
@@ -365,8 +487,9 @@ export default function ChangeWorkspace() {
                 <details className="cw-team">
                   <summary>Add a team member</summary>
                   <p>
-                    Create an individual reviewer account. Deliver the password
-                    privately.
+                    {snapshot.identity?.mode === "supabase"
+                      ? "Add an allowed team email. That person signs in with their own managed identity."
+                      : "Create an individual reviewer account. Deliver the password privately."}
                   </p>
                   <form
                     onSubmit={(e) => {
@@ -387,25 +510,27 @@ export default function ChangeWorkspace() {
                       Email
                       <input name="email" type="email" required />
                     </label>
-                    <label>
-                      Initial password
-                      <input
-                        name="password"
-                        type="password"
-                        minLength={12}
-                        maxLength={200}
-                        required
-                        autoComplete="new-password"
-                      />
-                    </label>
+                    {snapshot.identity?.mode !== "supabase" && (
+                      <label>
+                        Initial password
+                        <input
+                          name="password"
+                          type="password"
+                          minLength={12}
+                          maxLength={200}
+                          required
+                          autoComplete="new-password"
+                        />
+                      </label>
+                    )}
                     <button disabled={busy}>Create account</button>
                   </form>
                 </details>
               )}
               <p className="cw-caption">
-                Saved revisions describe the selected design changes. They do
-                not modify CAD, the sample graph, or certify a manufacturing
-                release.
+                Saved revisions describe the selected design changes. They
+                update the product graph from the same revision. They do not
+                modify CAD or certify a manufacturing release.
               </p>
             </aside>
             <div className="cw-main">
@@ -515,6 +640,38 @@ export default function ChangeWorkspace() {
                       )}
                     </div>
                   )}
+                  {change?.proposal && (
+                    <details className="cw-section">
+                      <summary>
+                        Original proposal, source references, and next steps
+                      </summary>
+                      <p>{change.proposal.generation}</p>
+                      <ul>
+                        {change.proposal.sources.map((source) => (
+                          <li key={source.id}>
+                            <a
+                              href={`/api/sources?change=${change.id}&source=${encodeURIComponent(source.id)}`}
+                            >
+                              {source.name}
+                            </a>{" "}
+                            {source.note}
+                          </li>
+                        ))}
+                      </ul>
+                      {change.proposal.observations.map((o) => (
+                        <blockquote key={o.id}>
+                          {o.text}
+                          {o.quote && <p>{o.quote}</p>}
+                          {o.page && <small>Page {o.page}</small>}
+                        </blockquote>
+                      ))}
+                      <ul>
+                        {change.proposal.nextSteps.map((step) => (
+                          <li key={step.id}>{step.text}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   <fieldset
                     key={`${selected}:${viewVersion}`}
                     className="cw-editor"
@@ -538,6 +695,7 @@ export default function ChangeWorkspace() {
                       )}
                       <Input
                         label="Requested outcome, original design reference, and scope"
+                        maxLength={ANALYSIS_LIMITS.objectiveCharacters}
                         value={draft.request}
                         multiline
                         onChange={(request) => edit({ ...draft, request })}
@@ -551,6 +709,39 @@ export default function ChangeWorkspace() {
                     <RequirementFields draft={draft} edit={edit} />
                     <AlternativeFields draft={draft} edit={edit} />
                     <EvidenceFields draft={draft} edit={edit} />
+                    {draft.graph && (
+                      <Section
+                        number="graph"
+                        title="Product structure included in this review"
+                      >
+                        <p>
+                          These parts and relationships are reviewed with the
+                          change. Suggested relationships retain their inferred
+                          label.
+                        </p>
+                        <div className="evidence-workspace">
+                          <PartsEditor
+                            value={{ ...emptyWorkflow(), ...draft.graph }}
+                            onChange={(w) =>
+                              edit({
+                                ...draft,
+                                graph: { items: w.items, links: w.links },
+                              })
+                            }
+                          />
+                          <PartsEditor
+                            connections
+                            value={{ ...emptyWorkflow(), ...draft.graph }}
+                            onChange={(w) =>
+                              edit({
+                                ...draft,
+                                graph: { items: w.items, links: w.links },
+                              })
+                            }
+                          />
+                        </div>
+                      </Section>
+                    )}
                     <Section number="5" title="Assigned reviews">
                       <p>
                         Assign people responsible for the affected disciplines.

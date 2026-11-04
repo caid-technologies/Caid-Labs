@@ -46,3 +46,10 @@ __pycache__/
 
 # Generated from the separate workspace during the hosted build
 /public/_workspace/
+
+/public/workers/
+/public/examples/bench-conditions.pdf
+
+# Preserved standalone app; never publish credentials or saved user data.
+/.local-backup/
+/data/

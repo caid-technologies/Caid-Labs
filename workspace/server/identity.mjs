@@ -14,6 +14,8 @@ export function createIdentityVerifier({ url, publishableKey, client } = {}) {
     try { result = await auth.auth.getUser(match[1]); }
     catch { throw new Error('Identity verification unavailable'); }
     if (result.error || !result.data?.user?.id) throw new Error('Invalid session');
-    return { userId: result.data.user.id };
+    const user = result.data.user;
+    if (!user.email || !user.email_confirmed_at) throw new Error('Email verification required');
+    return { userId: user.id, email: user.email };
   };
 }

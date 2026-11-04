@@ -6,12 +6,14 @@ export function Input({
   onChange,
   multiline = false,
   type = "text",
+  maxLength = 4000,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   multiline?: boolean;
   type?: string;
+  maxLength?: number;
 }) {
   return (
     <label className="cw-field">
@@ -21,7 +23,7 @@ export function Input({
           rows={Math.min(12, Math.max(3, Math.ceil(value.length / 80)))}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          maxLength={4000}
+          maxLength={maxLength}
         />
       ) : type === "number" ? (
         <input

@@ -254,7 +254,7 @@ test("restart marks interrupted work without repeating potentially billed calls"
     assert.equal(reopened.get(r.id).inputHash, r.inputHash);
     reopened.feedback(r.id, "Missing airflow constraint", "needs-work");
     assert.equal(
-      reopened.db.prepare("SELECT COUNT(*) AS n FROM feedback").get().n,
+      reopened.db.prepare("SELECT COUNT(*) AS n FROM analysis_feedback").get().n,
       1,
     );
     reopened.db.close();

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   emptyWorkflow,
-  reviewProblem,
   reviseWorkflow,
   type Workflow,
 } from "../workflow";
@@ -9,7 +8,6 @@ export function WorkflowEditor({
   value = emptyWorkflow(),
   onChange,
   team = false,
-  evidenceReady = true,
 }: {
   value?: Workflow;
   onChange: (w: Workflow) => void;
@@ -17,9 +15,7 @@ export function WorkflowEditor({
   evidenceReady?: boolean;
 }) {
   const [comment, setComment] = useState("");
-  const [error, setError] = useState("");
   const edit = (patch: Partial<Workflow>) => {
-    setError("");
     onChange(reviseWorkflow(value, patch));
   };
   const field = (
@@ -64,7 +60,7 @@ export function WorkflowEditor({
       {team && (
         <details className="team-details">
           <summary>
-            Review coordination · {value.status} ·{" "}
+            Preparation notes ·{" "}
             {value.comments.filter((c) => !c.resolved).length} open comments
           </summary>
           <p className="quiet-note">
@@ -75,38 +71,7 @@ export function WorkflowEditor({
             {field("owner", "Owner")}
             {field("reviewer", "Reviewer")}
           </div>
-          <label className="context-field">
-            Review status
-            <select
-              value={value.status}
-              onChange={(e) => {
-                const status = e.target.value as Workflow["status"];
-                const problem =
-                  status === "Reviewed"
-                    ? reviewProblem(value) ||
-                      (!evidenceReady
-                        ? "Link a supporting source to the target and add its purpose."
-                        : "")
-                    : "";
-                setError(problem);
-                if (!problem) onChange({ ...value, status });
-              }}
-            >
-              {["Draft", "In review", "Changes requested", "Reviewed"].map(
-                (s) => (
-                  <option key={s}>{s}</option>
-                ),
-              )}
-            </select>
-          </label>
-          {error && (
-            <p role="alert" className="error-text">
-              {error}
-            </p>
-          )}
-          <p className="quiet-note">
-            Editing the proposal or evidence returns the record to Draft.
-          </p>
+          <p className="quiet-note">This is proposal preparation. Accountable review decisions are recorded after you send the draft to shared review.</p>
           {value.comments.map((c) => (
             <label className="comment-row" key={c.id}>
               <input

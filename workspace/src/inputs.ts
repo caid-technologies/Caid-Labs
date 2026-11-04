@@ -168,11 +168,7 @@ function readPlainText(bytes: Uint8Array): {
 async function readPdf(
   bytes: Uint8Array,
 ): Promise<Pick<Source, "text" | "status" | "readNotice" | "pageCount" | "pageTexts">> {
-  const [pdfjs, { default: workerUrl }] = await Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-  ]);
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const pdfjs = await loadPdfJs();
   const task = pdfjs.getDocument({
     data: bytes,
     enableXfa: false,
@@ -323,7 +319,7 @@ export async function readImageText(
     const [{ createWorker, OEM }, { default: workerUrl }] = await Promise.race([
       Promise.all([
         import("tesseract.js"),
-        import("tesseract.js/dist/worker.min.js?url"),
+        import("tesseract.js/package.json").then(({version}) => ({default:`/workers/tesseract-${version}.js`})),
       ]),
       failure,
     ]);
@@ -373,4 +369,12 @@ export async function readImageText(
     if (timer) clearTimeout(timer);
     if (worker) await worker.terminate().catch(() => undefined);
   }
+}
+
+/** Both extraction and preview use the same versioned, locally served worker. */
+export async function loadPdfJs() {
+  const pdfjs = await import('pdfjs-dist');
+  const {version} = await import('pdfjs-dist/package.json');
+  pdfjs.GlobalWorkerOptions.workerSrc = `/workers/pdf-${version}.mjs`;
+  return pdfjs;
 }

@@ -96,6 +96,8 @@ export function validateWorkflow(value: unknown): Workflow {
       !["inferred", "confirmed"].includes(l.basis)
     )
       throw new Error("Invalid relationship basis.");
+  if (w.items.some(item=>!item.id.trim() || item.id.length>80)) throw new Error("Invalid part ID.");
+  if (new Set(w.links.map(link=>link.id)).size !== w.links.length || w.links.some(link=>!link.id.trim())) throw new Error("Duplicate or invalid connection ID.");
   const ids = new Set(w.items.map((i) => i.id));
   if (ids.size !== w.items.length) throw new Error("Duplicate part.");
   for (const l of w.links)
