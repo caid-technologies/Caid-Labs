@@ -3,6 +3,7 @@ import {
   SESSION_COOKIE,
   IDENTITY_COOKIE,
   identityConfig,
+  requestAccess,
   requestUser,
   verifiedIdentity,
   requireOrigin,
@@ -34,12 +35,13 @@ function failure(error: unknown) {
 export async function GET(request: NextRequest) {
   try {
     const store = workspaceStore();
-    const user = await requestUser(request, store);
+    const { user, identity } = await requestAccess(request, store);
     if (!user)
       return response({
         user: null,
         needsSetup: store.users().length === 0,
         identity: identityConfig(),
+        verifiedEmail: identity?.email,
       });
     const id = request.nextUrl.searchParams.get("id");
     const changes = store.list();

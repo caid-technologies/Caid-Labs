@@ -30,6 +30,7 @@ type Snapshot = {
     publishableKey?: string;
   };
   user: User | null;
+  verifiedEmail?: string;
   needsSetup?: boolean;
   users?: User[];
   changes?: Change[];
@@ -250,7 +251,7 @@ export default function ChangeWorkspace() {
           : action === "edit"
             ? "Draft saved. Reviews reset; design edits also clear previous evidence."
             : action === "setup"
-              ? "Workspace initialized. Sign in with the account you just created."
+              ? "Workspace initialized."
               : action === "login" || action === "logout"
                 ? ""
                 : "Saved.",
@@ -357,10 +358,20 @@ export default function ChangeWorkspace() {
             </h2>
             <p>
               {snapshot.needsSetup
-                ? "The server operator supplies a setup token. This creates the first owner account."
+                ? snapshot.identity?.mode === "supabase" && !snapshot.verifiedEmail
+                  ? "Verify your email first. Then use the operator's setup token to create the first owner account."
+                  : "Use the operator's setup token to create the first owner account."
                 : "Your reviews are recorded against your signed-in account."}
             </p>
-            {snapshot.identity?.mode === "supabase" && (
+            {snapshot.verifiedEmail && (
+              <div>
+                <p role="status">Email verified: {snapshot.verifiedEmail}</p>
+                <button disabled={busy} onClick={() => void send("logout")}>
+                  Use another email
+                </button>
+              </div>
+            )}
+            {snapshot.identity?.mode === "supabase" && !snapshot.verifiedEmail && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -385,7 +396,7 @@ export default function ChangeWorkspace() {
               </form>
             )}
             {(snapshot.identity?.mode !== "supabase" ||
-              snapshot.needsSetup) && (
+              (snapshot.needsSetup && snapshot.verifiedEmail)) && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -419,31 +430,33 @@ export default function ChangeWorkspace() {
                     </label>
                   </>
                 )}
-                <label>
-                  Email
-                  <input
-                    name="email"
-                    type="email"
-                    required
-                    autoComplete="username"
-                  />
-                </label>
                 {snapshot.identity?.mode !== "supabase" && (
-                  <label>
-                    Password
-                    <input
-                      name="password"
-                      type="password"
-                      required
-                      minLength={snapshot.needsSetup ? 12 : undefined}
-                      maxLength={200}
-                      autoComplete={
-                        snapshot.needsSetup
-                          ? "new-password"
-                          : "current-password"
-                      }
-                    />
-                  </label>
+                  <>
+                    <label>
+                      Email
+                      <input
+                        name="email"
+                        type="email"
+                        required
+                        autoComplete="username"
+                      />
+                    </label>
+                    <label>
+                      Password
+                      <input
+                        name="password"
+                        type="password"
+                        required
+                        minLength={snapshot.needsSetup ? 12 : undefined}
+                        maxLength={200}
+                        autoComplete={
+                          snapshot.needsSetup
+                            ? "new-password"
+                            : "current-password"
+                        }
+                      />
+                    </label>
+                  </>
                 )}
                 <button className="cw-primary" disabled={busy}>
                   {busy

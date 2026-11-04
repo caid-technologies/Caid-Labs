@@ -90,10 +90,22 @@ async function verifyManagedIdentity() {
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.ok(ready,output);
+    const unsigned=await (await fetch(`${managedOrigin}/api/changes`)).json();
+    assert.equal(unsigned.needsSetup,true);
+    assert.equal(unsigned.verifiedEmail,undefined);
+    assert.equal((await send({action:'setup',setupToken,name:'Unverified owner'})).status,401);
     assert.equal((await send({action:'supabaseSession',accessToken:'forged'})).status,401);
     const session=await send({action:'supabaseSession',accessToken:'owner-token'});
     assert.equal(session.status,200,JSON.stringify(session.data));
+    const verified=await (await fetch(`${managedOrigin}/api/changes`,{headers:{Cookie:session.cookie}})).json();
+    assert.equal(verified.needsSetup,true);
+    assert.equal(verified.user,null);
+    assert.equal(verified.verifiedEmail,'managed-owner@example.test');
+    assert.ok(!JSON.stringify(verified).includes('owner-token'));
     assert.equal((await send({action:'setup',setupToken,name:'Managed owner'},session.cookie)).status,200);
+    const initialized=await (await fetch(`${managedOrigin}/api/changes`,{headers:{Cookie:session.cookie}})).json();
+    assert.equal(initialized.user.email,'managed-owner@example.test');
+    assert.equal(initialized.user.role,'owner');
     assert.equal((await send({action:'login',email:'managed-owner@example.test',password:'irrelevant'})).status,403);
     assert.equal((await send({action:'supabaseSession',accessToken:'outsider-token'})).status,403);
     assert.equal((await send({action:'supabaseSession',accessToken:'member-token'})).status,403);

@@ -42,14 +42,17 @@ export async function verifiedIdentity(token: string) {
     );
   }
 }
-export async function requestUser(
+export async function requestAccess(
   request: NextRequest,
   store = workspaceStore(),
 ) {
   if (identityConfig().mode === "local")
-    return store.user(request.cookies.get(SESSION_COOKIE)?.value || "");
+    return {
+      user: store.user(request.cookies.get(SESSION_COOKIE)?.value || ""),
+      identity: undefined,
+    };
   const token = request.cookies.get(IDENTITY_COOKIE)?.value;
-  if (!token) return undefined;
+  if (!token) return { user: undefined, identity: undefined };
   const identity = await verifiedIdentity(token);
   const user = store.identityUser(identity.userId, identity.email);
   if (!user && store.users().length)
@@ -57,7 +60,13 @@ export async function requestUser(
       "Ask the workspace owner to add your email as a member.",
       403,
     );
-  return user;
+  return { user, identity };
+}
+export async function requestUser(
+  request: NextRequest,
+  store = workspaceStore(),
+) {
+  return (await requestAccess(request, store)).user;
 }
 export async function requireUser(request: NextRequest) {
   const store = workspaceStore();

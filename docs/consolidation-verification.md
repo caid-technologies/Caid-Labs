@@ -13,6 +13,7 @@ The objective workspace is integrated into the main Next.js application. The can
 | Stale baselines, edits, or model identity changes cannot silently advance a product | Change tests plus `workspace/src/analysis-service.test.ts` |
 | Accepted analysis retries retain their frozen baseline after the head advances or the provider disconnects | Analysis service replay regression; changed inputs still conflict |
 | Shared identity and per-actor model runs | Managed/local HTTP checks, identity tests, and analysis service tests |
+| First-owner setup distinguishes a remotely verified email from a workspace member | Managed HTTP checks: no verified email before sign-in, verified email before setup, owner membership after setup, unverified setup denied |
 | Source hashes, exact quotations, source references, and deduplication | Store/handoff tests and original-byte retrieval checks |
 | Permitted large source collections can be shared without repeating extraction in each revision | Large-source handoff regression; originals remain retrievable with matching hashes |
 | One public/member authority across older adapters | Proxy and production HTTP anonymous-access checks |
@@ -24,7 +25,7 @@ On November 4, 2026, `npm run check` passed: 22 domain/store tests, 94 workspace
 
 ## Remaining external verification
 
-The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026. Email delivery and the successful return-session exchange still require the recipient to open that link. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
+The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026, and the recipient confirmed that it opened the local app. The successful return-session exchange and first-owner setup still require confirmation. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
 
 Changes remain local on `codex/unify-engineering-workspace`, as requested. No branch or pull request has been published, and the GitHub workflow has not been run remotely.
 
