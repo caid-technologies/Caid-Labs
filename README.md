@@ -8,8 +8,8 @@ The earlier local project name was Foundry. Its interface is now a module of thi
 
 1. Open `/workspace`, describe the objective, and attach images, PDFs, or text/CSV documents.
 2. Generate a source-linked proposal with Anthropic, or deliberately choose local source-text drafting. Failures never substitute a sample result.
-3. Inspect the proposal and its graph, then **Send to shared review** with a product ID. Original files are preserved on the server. Citation binding does not establish engineering correctness.
-4. In `/changes`, define measurable requirements, compare alternatives, record calculation/simulation/test results, and assign independent reviewers. Imported source citations do not become passing test evidence.
+3. Inspect the proposal and its graph, then **Review change** with a product ID to open it in the workspace. Original files are preserved on the server. Citation binding does not establish engineering correctness.
+4. Use the Proposal, Design, Evidence, and Review tabs to define requirements, compare alternatives, record results, and assign reviewers. `/changes` opens this same workspace view directly. Imported source citations do not become passing test evidence.
 5. Save the approved change as an immutable revision. `/graph` reads that same revision and artifact manifest. Its sources open the preserved originals.
 6. Start the next objective from a graph artifact. The product ID and exact baseline travel with it; stale proposals fail visibly rather than adopting a newer baseline.
 
@@ -48,7 +48,7 @@ Add the app's `/changes` and `/auth/update-password` URLs to Supabase's allowed 
 
 The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. Registering a provider account does not grant workspace membership: a verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
 
-Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first log in with a confirmed account, then submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
+Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first log in with a confirmed account, then open **Settings** in Changes and submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails in the same settings dialog. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
 
 All engineering APIs share this identity boundary. Analysis runs are private to their submitting member. Published change drafts, original sources, and revisions are shared with the deployment's members. This adapter hosts **one team per database**; organization tenancy, SSO/MFA policy, managed transactional storage, and operational deployment remain separate production work.
 
@@ -83,6 +83,7 @@ The older Hugging Face/NVIDIA/local inference and optional OpenCAD adapters rema
 - `lib/changes/http.ts`: shared identity, origin, and request boundaries.
 - `lib/analysis.server.ts`: per-member model dispatch; `workspace/server/harness.mjs` owns bounded execution.
 - `workspace/src/`: objective, file intake, proposal editing, and graph components inside Next.js.
-- `app/workspace`, `app/changes`, `app/graph`: views over preparation and the same reviewed product history.
+- `workspace/src/changes`: the reusable change-review controller and form components.
+- `app/workspace` and `app/changes`: entry points into the same workspace shell; `app/graph` projects saved product history.
 
 General-Hardware informs evidence-gap presentation and bounded execution policy. Payment, research, and packet-order infrastructure remains outside this workspace.

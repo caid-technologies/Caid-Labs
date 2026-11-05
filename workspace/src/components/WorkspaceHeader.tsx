@@ -4,10 +4,12 @@ import type { ReactNode } from "react";
 export function WorkspaceHeader({
   active,
   onHome,
+  canNavigate,
   children,
 }: {
-  active: "objectives" | "changes" | "graph";
+  active?: "objectives" | "changes" | "graph";
   onHome?: () => void;
+  canNavigate?: () => boolean;
   children?: ReactNode;
 }) {
   return (
@@ -15,7 +17,9 @@ export function WorkspaceHeader({
       {onHome ? (
         <button
           className="workspace-brand"
-          onClick={onHome}
+          onClick={() => {
+            if (canNavigate?.() !== false) onHome();
+          }}
           aria-label="Caid Labs home"
         >
           caid<span>.</span>
@@ -39,10 +43,16 @@ export function WorkspaceHeader({
             key={id}
             href={href}
             aria-current={active === id ? "page" : undefined}
-            onClick={id === "objectives" && onHome ? (event) => {
-              event.preventDefault();
-              onHome();
-            } : undefined}
+            onClick={(event) => {
+              if (canNavigate?.() === false) {
+                event.preventDefault();
+                return;
+              }
+              if (id === "objectives" && onHome) {
+                event.preventDefault();
+                onHome();
+              }
+            }}
           >
             {label}
           </Link>

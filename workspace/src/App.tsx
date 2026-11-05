@@ -7,6 +7,7 @@ import {
   cancelRun,
   briefFromRun,
 } from "./analysis-client";
+import { usePathname } from "next/navigation";
 import { generateProposal } from "./proposal";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -49,13 +50,15 @@ const AssemblyGraph = lazy(() =>
   })),
 );
 
+const Changes = lazy(() => import("./changes/Changes"));
+
 const EMPTY_DRAFT: Draft = { request: "", sources: [] };
 // The hosted preview has no authenticated analysis service yet. Never imply
 // that its browser-only drafting is the live Anthropic workflow.
 
 type SaveState = "loading" | "saving" | "saved" | "error";
 
-export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedPreview?: boolean }) {
+export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView = "objectives" }: { hostedPreview?: boolean; initialView?: "objectives" | "changes" }) {
   const [sourcePage, setSourcePage] = useState<number | undefined>();
   const openSource = (id: string, page?: number) => {
     setSourcePage(page);
@@ -92,7 +95,17 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
   const [deleteTarget, setDeleteTarget] = useState<Brief | null>(null);
   const [selectedPart, setSelectedPart] = useState("motor");
   const [example, setExample] = useState(false);
+  const pathname = usePathname();
+  const inChanges = pathname ? pathname === "/changes" : initialView === "changes";
   const [view, setView] = useState("Dashboard");
+  const [changeId, setChangeId] = useState<string>();
+  const [changeDirty, setChangeDirty] = useState(false);
+  function openChange(id: string) {
+    setActiveId(null);
+    setSourceId(null);
+    setChangeId(id);
+    history.pushState(null, "", `/changes?id=${encodeURIComponent(id)}`);
+  }
   const [graphId, setGraphId] = useState<string | null>(null);
   const workflow = draft.workflow ?? emptyWorkflow();
   const [sampleOpen, setSampleOpen] = useState(false);
@@ -418,14 +431,16 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
   return (
     <div className="app-shell">
       <WorkspaceHeader
-        active="objectives"
+        active={inChanges ? "changes" : "objectives"}
+        canNavigate={() => !changeDirty || window.confirm("Discard unsaved changes?")}
         onHome={() => {
           openWorkspace();
           setView("Dashboard");
           setExample(false);
+          history.pushState(null, "", "/workspace");
         }}
       >
-        <span
+        {!inChanges && <span
           role="status"
           className={`save-state ${saveState === "error" ? "save-error" : ""}`}
         >
@@ -444,8 +459,8 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
               : saveState === "error"
                 ? "Not saved"
                 : "Opening…"}
-        </span>
-        {view !== "Product graph" && (
+        </span>}
+        {view !== "Product graph" && !inChanges && (
           <button
             className="icon-button mobile-menu"
             aria-label="Open navigation"
@@ -476,7 +491,14 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
           </button>
         </div>
       )}
-      {view === "Product graph" ? (
+      {inChanges ? (
+        <Suspense fallback={<p className="loading-state" role="status">Opening changes…</p>}>
+          <Changes key={changeId || "changes"} onDirtyChange={setChangeDirty} onStartObjective={() => {
+            setView("Objective");
+            history.pushState(null, "", "/workspace");
+          }} />
+        </Suspense>
+      ) : view === "Product graph" ? (
         <Suspense
           fallback={<p className="loading-state">Opening product graph…</p>}
         >
@@ -621,10 +643,9 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
                   </article>
                   <article>
                     <FileText size={24} />
-                    <h2>Change reviews</h2>
+                    <h2>Saved proposals</h2>
                     <p>
-                      Review proposed changes, source evidence, open questions
-                      and decisions.
+                      Continue working on your objective and sources.
                     </p>
                     <span className="dashboard-count">{briefs.length}</span>
                     <p>saved in this workspace</p>
@@ -633,7 +654,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
                         className="secondary-button"
                         onClick={() => setActiveId(briefs[0].id)}
                       >
-                        Continue latest review
+                        Open latest proposal
                         <ArrowRight size={16} />
                       </button>
                     )}
@@ -970,6 +991,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
             onSource={openSource}
             onBack={openWorkspace}
             onDelete={() => setDeleteTarget(activeBrief)}
+            onOpenChange={openChange}
           />
         </Dialog>
       )}

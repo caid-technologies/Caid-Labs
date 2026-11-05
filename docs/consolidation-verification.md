@@ -18,11 +18,12 @@ The objective workspace is integrated into the main Next.js application. The can
 | Source hashes, exact quotations, source references, and deduplication | Store/handoff tests and original-byte retrieval checks |
 | Permitted large source collections can be shared without repeating extraction in each revision | Large-source handoff regression; originals remain retrievable with matching hashes |
 | One public/member authority across older adapters | Proxy and production HTTP anonymous-access checks |
+| Change review shares the workspace shell and protects unsaved edits | Navigation guard and direct-route rendering regressions in `workspace/src/components/WorkspaceHeader.test.ts`; source handoff and review gates remain covered by HTTP/store checks |
 | Machine enforcement | `.github/workflows/verify.yml` runs `npm run check` |
 
 The production HTTP checks use disposable databases, local test identities, and a local identity issuer. They send no emails and make no paid model requests. Stage execution tests use test providers and exercise the real persistence/orchestration boundaries.
 
-On November 4, 2026, `npm run check` passed: 22 domain/store tests, 98 workspace tests, 18 analysis tests, lint, the production build, and production HTTP checks. The local production server also returned a healthy unified-runtime response and reported Supabase mode with first-owner setup still required. The private model key and setup token were absent from the Git diff and browser bundles.
+On November 4, 2026, `npm run check` passed: 22 domain/store tests, 101 workspace tests, 18 analysis tests, lint, the production build, and production HTTP checks. The local production server also returned a healthy unified-runtime response and reported Supabase mode with first-owner setup still required. The private model key and setup token were absent from the Git diff and browser bundles.
 
 ## Remaining external verification
 

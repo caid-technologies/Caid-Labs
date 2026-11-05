@@ -1,1 +1,7 @@
-export { default } from "@/workspace/src/changes/Changes";
+import Workspace from "@/app/workspace/client";
+
+export default function ChangesPage() {
+  return (
+    <Workspace hostedPreview={!!process.env.VERCEL} initialView="changes" />
+  );
+}

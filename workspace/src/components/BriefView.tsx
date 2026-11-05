@@ -44,6 +44,7 @@ export function BriefView({
   onSource,
   onBack,
   onDelete,
+  onOpenChange,
 }: {
   brief: Brief;
   onFiles: (files: File[]) => void;
@@ -53,6 +54,7 @@ export function BriefView({
   onSource: (id: string, page?: number) => void;
   onBack: () => void;
   onDelete: () => void;
+  onOpenChange: (id: string) => void;
 }) {
   const [product, setProduct] = useState(brief.product?.id ?? "");
   const [sharing, setSharing] = useState(false);
@@ -67,6 +69,7 @@ export function BriefView({
       const result = await shareBrief(brief, product);
       setShared(result.id);
       onChange({ ...brief, sharedChange: { id: result.id, product } });
+      onOpenChange(result.id);
     } catch (error) {
       setShareError(error instanceof Error ? error.message : "Sharing failed.");
     } finally {
@@ -119,42 +122,46 @@ export function BriefView({
           </p>
         </div>
         <section className="proposal-handoff" aria-label="Shared change review">
-          <h2>Continue with your team</h2>
-          <p>
-            Share the proposal and original sources as a change draft. Measured
-            evidence and independent approval are recorded in the shared review.
-          </p>
-          <label>
-            Product ID{" "}
-            <input
-              disabled={!!brief.product || !!shared}
-              value={product}
-              pattern="[a-zA-Z0-9_-]{1,80}"
-              maxLength={80}
-              onChange={(e) => setProduct(e.target.value)}
-              placeholder="For example, air-monitor"
-            />
-          </label>
-          <button
-            className="primary-button"
-            disabled={
-              !!shared || sharing || !/^[a-zA-Z0-9_-]{1,80}$/.test(product)
-            }
-            onClick={() => void share()}
-          >
-            {sharing ? "Sharing…" : "Send to shared review"}
-          </button>
-          {shared && (
-            <p>
-              Local edits remain private.{" "}
-              <a href={`/changes?id=${shared}`}>
-                Continue in the shared change →
-              </a>
-            </p>
+          <h2>Review change</h2>
+          {!shared ? (
+            <>
+              <p>
+                Review this proposal and its sources before saving a product
+                revision.
+              </p>
+              <label>
+                Product
+                <input
+                  value={product}
+                  disabled={!!brief.product || sharing}
+                  pattern="[a-zA-Z0-9_-]{1,80}"
+                  maxLength={80}
+                  onChange={(e) => setProduct(e.target.value)}
+                  placeholder="For example, air-monitor"
+                />
+              </label>
+              <button
+                className="primary-button"
+                disabled={sharing || !/^[a-zA-Z0-9_-]{1,80}$/.test(product)}
+                onClick={() => void share()}
+              >
+                {sharing ? "Opening…" : "Review change"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p>Local edits are not shared automatically.</p>
+              <button
+                className="primary-button"
+                onClick={() => onOpenChange(shared)}
+              >
+                Open change review
+              </button>
+            </>
           )}
           {shareError && (
             <p role="alert">
-              {shareError} <a href="/changes">Sign in</a>
+              {shareError} <a href="/auth/login">Sign in</a>
             </p>
           )}
         </section>

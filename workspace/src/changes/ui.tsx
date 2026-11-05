@@ -57,7 +57,6 @@ export function Section({
   return (
     <section className="cw-section" id={`step-${number}`}>
       <header>
-        <span className="cw-step">{number}</span>
         <h2>{title}</h2>
       </header>
       {children}
