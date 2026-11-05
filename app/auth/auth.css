@@ -1,0 +1,15 @@
+.auth-shell {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  background: #fff;
+  color: #0a0a0a;
+  color-scheme: light;
+}
+
+.auth-shell * {
+  border-color: #e5e5e5;
+}
+.auth-shell button {
+  color: #fafafa;
+}

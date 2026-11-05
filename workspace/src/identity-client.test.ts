@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const sdk = vi.hoisted(() => {
-  const send = vi.fn();
-  return { send, createClient: vi.fn(() => ({ auth: { signInWithOtp: send } })) };
-});
+const sdk = vi.hoisted(() => ({ createClient: vi.fn(() => ({ auth: {} })) }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: sdk.createClient }));
 const url = "https://identity.example.test";
 const key = "sb_publishable_test";
@@ -11,64 +8,77 @@ const key = "sb_publishable_test";
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  sdk.send.mockResolvedValue({ error: null });
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-04T20:00:00Z"));
-  const values = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (name: string) => values.get(name) ?? null,
-    setItem: (name: string, value: string) => values.set(name, value),
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("uses one SDK session across the template forms and workspace", async () => {
+  const { identityClient } = await import("./identity-client");
+  const [login, workspace] = await Promise.all([
+    identityClient(url, key),
+    identityClient(url, key),
+  ]);
+  expect(login).toBe(workspace);
+  expect(sdk.createClient).toHaveBeenCalledTimes(1);
+  expect(sdk.createClient).toHaveBeenCalledWith(url, key);
+});
+
+it("waits for application verification before accepting a provider session", async () => {
+  let finish!: (response: Response) => void;
+  const send = vi.fn(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  vi.stubGlobal("fetch", send);
+  const { shareIdentitySession } = await import("./identity-client");
+  let accepted = false;
+  const pending = shareIdentitySession({ access_token: "test-session" }).then(
+    () => {
+      accepted = true;
+    },
+  );
+  expect(accepted).toBe(false);
+  expect(send).toHaveBeenCalledWith("/api/changes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "supabaseSession",
+      accessToken: "test-session",
+    }),
   });
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-it("coalesces the browser client and blocks overlapping or premature mail requests", async () => {
-  const auth = await import("./identity-client");
-  let finish!: (value: { error: null }) => void;
-  sdk.send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  const first = auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173");
-  await expect(auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173")).rejects.toThrow("wait");
-  await vi.waitFor(() => expect(sdk.send).toHaveBeenCalledTimes(1));
-  finish({ error: null });
-  await first;
-  await auth.identityClient(url, key);
-  expect(sdk.createClient).toHaveBeenCalledTimes(1);
-  expect(sdk.send).toHaveBeenCalledWith({ email: "member@example.test", options: { emailRedirectTo: "http://127.0.0.1:5173/changes" } });
-  vi.advanceTimersByTime(60_000);
-  await auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173");
-  expect(sdk.send).toHaveBeenCalledTimes(2);
-  expect(sdk.createClient).toHaveBeenCalledTimes(1);
+  finish(Response.json({ ok: true }));
+  await pending;
+  expect(accepted).toBe(true);
 });
 
-it("retains the resend pause after page reload without storing an email or credential", async () => {
-  const firstPage = await import("./identity-client");
-  await firstPage.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173");
-  expect(localStorage.getItem(`caid.email-link.retry:${url}`)).toMatch(/^\d+$/);
-  vi.resetModules();
-  const reloaded = await import("./identity-client");
-  await expect(reloaded.requestEmailLink(url, key, "other@example.test", "http://127.0.0.1:5173")).rejects.toThrow("wait");
-  expect(sdk.send).toHaveBeenCalledTimes(1);
-  expect(reloaded.emailLinkRetryAt(url)).toBeGreaterThan(Date.now());
+it("preserves membership and revoked-session failures for the template form", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: "Ask the workspace owner to add your email as a member." },
+        { status: 403 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ error: "Your sign-in has expired." }, { status: 401 }),
+    );
+  vi.stubGlobal("fetch", send);
+  const { shareIdentitySession } = await import("./identity-client");
+  await expect(
+    shareIdentitySession({ access_token: "outsider" }),
+  ).rejects.toThrow("workspace owner");
+  await expect(
+    shareIdentitySession({ access_token: "revoked" }),
+  ).rejects.toThrow("expired");
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
-it("surfaces the provider email limit without automatically retrying or treating it as a saved change", async () => {
-  const auth = await import("./identity-client");
-  const limited = Object.assign(new Error("email rate limit exceeded"), { code: "over_email_send_rate_limit" });
-  sdk.send.mockResolvedValueOnce({ error: limited });
-  await expect(auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173")).rejects.toBe(limited);
-  expect(auth.emailSignInError(limited)).toContain("Open the newest email");
-  expect(auth.emailSignInError(limited)).toContain("longer than the resend pause");
-  vi.advanceTimersByTime(3_600_000);
-  expect(sdk.send).toHaveBeenCalledTimes(1);
-});
-
-it("still prevents repeats when browser storage is unavailable", async () => {
-  vi.stubGlobal("localStorage", { getItem() { throw new Error("unavailable"); }, setItem() { throw new Error("unavailable"); } });
-  const auth = await import("./identity-client");
-  await auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173");
-  await expect(auth.requestEmailLink(url, key, "member@example.test", "http://127.0.0.1:5173")).rejects.toThrow("wait");
-  expect(sdk.send).toHaveBeenCalledTimes(1);
+it("does not exchange an absent session for workspace access", async () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const { shareIdentitySession } = await import("./identity-client");
+  await expect(shareIdentitySession(null)).rejects.toThrow("Sign in");
+  expect(send).not.toHaveBeenCalled();
 });

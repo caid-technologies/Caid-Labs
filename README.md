@@ -40,13 +40,15 @@ npm start
 
 ## Identity and team membership
 
-For managed email sign-in, configure both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Use a publishable or legacy anon key, never a secret/service-role key. Add the app's `/changes` URL to Supabase's allowed email redirect URLs.
+For managed sign-in, configure both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Use a publishable or legacy anon key, never a secret/service-role key.
 
-The browser pauses resend requests for at least one minute, including after a page reload. This prevents accidental repeats; it does not override Supabase's quotas. A rate-limit error directs the user to their newest existing email and explains that the provider's wait may be longer. Supabase's built-in sender currently allows only two emails per hour and only pre-authorized organization addresses; configure a [custom email provider](https://supabase.com/docs/guides/auth/auth-smtp) for regular team use. Delivery settings and quota resets belong to the Supabase project, not this repository.
+Login at `/auth/login` and account registration at `/auth/sign-up` reuse the [Next.js with-Supabase example](https://github.com/vercel/next.js/tree/fa8a15d911069cd894f2c4879f83fc437dcea19d/examples/with-supabase). The same template supplies the confirmation, forgotten-password, and password-update screens. Source attribution and the small application adaptations are recorded in `docs/auth-template.md`.
 
-The browser requests the email sign-in link. The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. A verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
+Add the app's `/changes` and `/auth/update-password` URLs to Supabase's allowed email redirect URLs. Keep email confirmation enabled: the application requires a remotely verified email. Sign-up confirmation and password reset use the project's email sender; configure a [custom email provider](https://supabase.com/docs/guides/auth/auth-smtp) for regular team use. Password login uses Supabase's existing account without requesting a sign-in email.
 
-Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first complete email sign-in, then submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
+The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. Registering a provider account does not grant workspace membership: a verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
+
+Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first log in with a confirmed account, then submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
 
 All engineering APIs share this identity boundary. Analysis runs are private to their submitting member. Published change drafts, original sources, and revisions are shared with the deployment's members. This adapter hosts **one team per database**; organization tenancy, SSO/MFA policy, managed transactional storage, and operational deployment remain separate production work.
 

@@ -6,9 +6,7 @@ import { PartsEditor } from "@/workspace/src/components/WorkflowEditor";
 import { emptyWorkflow } from "@/workspace/src/workflow";
 import {
   identityClient,
-  requestEmailLink,
-  emailLinkRetryAt,
-  emailSignInError,
+  shareIdentitySession,
 } from "@/workspace/src/identity-client";
 import { useEffect, useState, type FormEvent } from "react";
 import {
@@ -56,10 +54,6 @@ export default function ChangeWorkspace() {
   const [viewVersion, setViewVersion] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [emailLink, setEmailLink] = useState("");
-  const [emailError, setEmailError] = useState("");
-  const [emailRetryAt, setEmailRetryAt] = useState(0);
-  const [clock, setClock] = useState(0);
   const [newChange, setNewChange] = useState(false);
   const change = snapshot?.changes?.find((c) => c.id === selected);
   const user = snapshot?.user;
@@ -108,95 +102,55 @@ export default function ChangeWorkspace() {
   const signedInUserId = snapshot?.user?.id;
   const identityUrl = snapshot?.identity?.url;
   const identityKey = snapshot?.identity?.publishableKey;
-  const emailWait = Math.max(0, Math.ceil((emailRetryAt - clock) / 1000));
-  useEffect(() => {
-    if (!identityUrl || signedInUserId || snapshot?.verifiedEmail) return;
-    const update = () => {
-      setEmailRetryAt(emailLinkRetryAt(identityUrl));
-      setClock(Date.now());
-    };
-    update();
-    window.addEventListener("storage", update);
-    return () => window.removeEventListener("storage", update);
-  }, [identityUrl, signedInUserId, snapshot?.verifiedEmail]);
-  useEffect(() => {
-    if (emailRetryAt <= Date.now()) return;
-    const interval = setInterval(() => {
-      const now = Date.now();
-      setClock(now);
-      if (now >= emailRetryAt) clearInterval(interval);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [emailRetryAt]);
   useEffect(() => {
     if (!identityUrl || !identityKey) return;
     let current = true;
     let unsubscribe: (() => void) | undefined;
-    void identityClient(identityUrl, identityKey).then((client) => {
-      const subscription = client.auth.onAuthStateChange((_event, session) => {
-        if (!session?.access_token) return;
-        void fetch("/api/changes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "supabaseSession",
-            accessToken: session.access_token,
-          }),
-        })
-          .then(async (response) => {
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.error);
-            const fresh = await fetch(
-              `/api/changes${selected ? `?id=${encodeURIComponent(selected)}` : ""}`,
-              { cache: "no-store" },
-            );
-            const data = await fresh.json();
-            if (!fresh.ok) throw new Error(data.error);
-            if (current) {
-              setSnapshot(data);
-              setEmailError("");
-              if (!signedInUserId && (data.user || data.verifiedEmail)) setError("");
-              if (!signedInUserId && data.user) {
-                const found = data.changes?.find(
-                  (change: Change) => change.id === selected,
+    void identityClient(identityUrl, identityKey)
+      .then((client) => {
+        const subscription = client.auth.onAuthStateChange(
+          (_event, session) => {
+            if (!session?.access_token) return;
+            void shareIdentitySession(session)
+              .then(async () => {
+                const fresh = await fetch(
+                  `/api/changes${selected ? `?id=${encodeURIComponent(selected)}` : ""}`,
+                  { cache: "no-store" },
                 );
-                if (found) {
-                  setDraft(found.content);
-                  setProduct(found.product);
-                  setViewVersion(found.version);
+                const data = await fresh.json();
+                if (!fresh.ok) throw new Error(data.error);
+                if (current) {
+                  setSnapshot(data);
+                  if (!signedInUserId && (data.user || data.verifiedEmail))
+                    setError("");
+                  if (!signedInUserId && data.user) {
+                    const found = data.changes?.find(
+                      (change: Change) => change.id === selected,
+                    );
+                    if (found) {
+                      setDraft(found.content);
+                      setProduct(found.product);
+                      setViewVersion(found.version);
+                    }
+                  }
                 }
-              }
-            }
-          })
-          .catch((error) => {
-            if (current) setError(error.message);
-          });
+              })
+              .catch((error) => {
+                if (current) setError(error.message);
+              });
+          },
+        );
+        unsubscribe = () => subscription.data.subscription.unsubscribe();
+        if (!current) unsubscribe();
+      })
+      .catch((error) => {
+        if (current) setError(error.message);
       });
-      unsubscribe = () => subscription.data.subscription.unsubscribe();
-      if (!current) unsubscribe();
-    }).catch((error) => {
-      if (current) setError(error.message);
-    });
     return () => {
       current = false;
       unsubscribe?.();
     };
   }, [identityUrl, identityKey, signedInUserId, selected]);
-  async function emailSignIn(email: string) {
-    if (!identityUrl || !identityKey) return;
-    setBusy(true);
-    setEmailError("");
-    try {
-      await requestEmailLink(identityUrl, identityKey, email, location.origin);
-      setEmailLink(email);
-    } catch (error) {
-      setEmailError(emailSignInError(error));
-    } finally {
-      setEmailRetryAt(emailLinkRetryAt(identityUrl));
-      setClock(Date.now());
-      setBusy(false);
-    }
-  }
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (dirty) event.preventDefault();
@@ -363,6 +317,7 @@ export default function ChangeWorkspace() {
             >
               {user ? "Reload latest records" : "Check sign-in status"}
             </button>
+            {!user && <Link href="/auth/login">Login</Link>}
             {user && selected && (
               <span>
                 Your editor text is preserved. Reload the selected change to
@@ -386,8 +341,9 @@ export default function ChangeWorkspace() {
             </h2>
             <p>
               {snapshot.needsSetup
-                ? snapshot.identity?.mode === "supabase" && !snapshot.verifiedEmail
-                  ? "Verify your email first. Then use the operator's setup token to create the first owner account."
+                ? snapshot.identity?.mode === "supabase" &&
+                  !snapshot.verifiedEmail
+                  ? "Login or sign up first. Then use the operator's setup token to create the first owner account."
                   : "Use the operator's setup token to create the first owner account."
                 : "Your reviews are recorded against your signed-in account."}
             </p>
@@ -399,36 +355,13 @@ export default function ChangeWorkspace() {
                 </button>
               </div>
             )}
-            {snapshot.identity?.mode === "supabase" && !snapshot.verifiedEmail && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void emailSignIn(field(e, "managedEmail"));
-                }}
-              >
-                <label>
-                  Email
-                  <input
-                    name="managedEmail"
-                    type="email"
-                    required
-                    autoComplete="email"
-                  />
-                </label>
-                <button disabled={busy || emailWait > 0}>Email sign-in link</button>
-                {emailWait > 0 && (
-                  <p role="status">Resend paused for {emailWait} seconds. Project email limits may require a longer wait.</p>
-                )}
-                {emailError && <p role="alert">{emailError}</p>}
-                {emailLink && (
-                  <p role="status">
-                    Sign-in email requested for {emailLink}. Open the newest link
-                    in your inbox or spam folder to verify your email. Returning
-                    to this page alone does not complete sign-in.
-                  </p>
-                )}
-              </form>
-            )}
+            {snapshot.identity?.mode === "supabase" &&
+              !snapshot.verifiedEmail && (
+                <p>
+                  <Link href="/auth/login">Login</Link> or{" "}
+                  <Link href="/auth/sign-up">Sign up</Link> to continue.
+                </p>
+              )}
             {(snapshot.identity?.mode !== "supabase" ||
               (snapshot.needsSetup && snapshot.verifiedEmail)) && (
               <form

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,7 +64,18 @@ async function verifyManagedIdentity() {
     ['member-token',{id:'22222222-2222-4222-8222-222222222222',email:'managed-member@example.test',email_confirmed_at:'2026-11-04'}],
     ['outsider-token',{id:'33333333-3333-4333-8333-333333333333',email:'outsider@example.test',email_confirmed_at:'2026-11-04',user_metadata:{role:'owner'}}],
   ]);
-  const issuer=createHttpServer((request,response)=>{
+  const issuer=createHttpServer(async (request,response)=>{
+    if (request.url?.startsWith('/auth/v1/token') && request.method==='POST') {
+      let body='';
+      for await (const chunk of request) body+=chunk;
+      const credentials=JSON.parse(body);
+      const valid=credentials.email==='managed-owner@example.test' && credentials.password==='test-only-password';
+      response.writeHead(valid?200:400,{'Content-Type':'application/json'});
+      response.end(JSON.stringify(valid?{
+        access_token:'owner-token',refresh_token:'test-only-refresh',expires_in:3600,token_type:'bearer',user:identities.get('owner-token'),
+      }:{code:'invalid_credentials',message:'Invalid login credentials'}));
+      return;
+    }
     const token=request.headers.authorization?.replace('Bearer ','');
     const identity=identities.get(token);
     response.writeHead(identity?200:401,{'Content-Type':'application/json'});
@@ -93,9 +105,31 @@ async function verifyManagedIdentity() {
     const unsigned=await (await fetch(`${managedOrigin}/api/changes`)).json();
     assert.equal(unsigned.needsSetup,true);
     assert.equal(unsigned.verifiedEmail,undefined);
+    for (const [path, expected] of [
+      ['/auth/login', ['type="email"','type="password"','/auth/sign-up','/auth/forgot-password']],
+      ['/auth/sign-up', ['id="repeat-password"','/auth/login']],
+      ['/auth/forgot-password', ['Send reset email','type="email"']],
+      ['/auth/update-password', ['New password','Save new password']],
+      ['/auth/sign-up-success', ['Check your email to confirm']],
+    ]) {
+      const page=await fetch(`${managedOrigin}${path}`);
+      assert.equal(page.status,200,path);
+      const html=await page.text();
+      for(const text of expected)assert.ok(html.includes(text),`${path}: ${text}`);
+      assert.ok(!html.includes(setupToken),`${path}: private bootstrap token`);
+    }
+    const authClient=createClient(`http://127.0.0.1:${issuer.address().port}`,'sb_publishable_test-only',{
+      auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
+    });
+    const rejected=await authClient.auth.signInWithPassword({email:'managed-owner@example.test',password:'wrong'});
+    assert.ok(rejected.error);
+    const login=await authClient.auth.signInWithPassword({email:'managed-owner@example.test',password:'test-only-password'});
+    assert.equal(login.error,null);
+    assert.equal(login.data.user.email,'managed-owner@example.test');
+
     assert.equal((await send({action:'setup',setupToken,name:'Unverified owner'})).status,401);
     assert.equal((await send({action:'supabaseSession',accessToken:'forged'})).status,401);
-    const session=await send({action:'supabaseSession',accessToken:'owner-token'});
+    const session=await send({action:'supabaseSession',accessToken:login.data.session.access_token});
     assert.equal(session.status,200,JSON.stringify(session.data));
     const verified=await (await fetch(`${managedOrigin}/api/changes`,{headers:{Cookie:session.cookie}})).json();
     assert.equal(verified.needsSetup,true);
@@ -115,7 +149,7 @@ async function verifyManagedIdentity() {
     assert.equal((await send({action:'addUser',name:'Escalation',email:'escalation@example.test'},member.cookie)).status,403);
     identities.delete('member-token');
     assert.equal((await fetch(`${managedOrigin}/api/analysis/status`,{headers:{Cookie:member.cookie}})).status,401);
-    console.log('Managed identity HTTP checks passed: remote verification, allowed membership, metadata isolation, shared API identity, revoked token, and local-password bypass rejection. Test issuer only; no emails or real Supabase calls.');
+    console.log('Managed identity HTTP checks passed: upstream auth pages, SDK password sign-in, remote verification, allowed membership, metadata isolation, shared API identity, revoked token, and local-password bypass rejection. Test issuer only; no emails or real Supabase calls.');
   } finally {
     if(managed.exitCode===null){managed.kill('SIGTERM');await new Promise(resolve=>managed.once('close',resolve));}
     await new Promise(resolve=>issuer.close(resolve));
@@ -134,6 +168,10 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   assert.ok(ready, `Server failed to start. Build the app first. ${log}`);
+  const managedOnly=await fetch(`${origin}/auth/login`,{redirect:'manual'});
+  assert.equal(managedOnly.status,307);
+  assert.equal(new URL(managedOnly.headers.get('location'),origin).pathname,'/changes');
+
   const health=await (await fetch(`${origin}/api/health`)).json();
   assert.equal(health.runtime,'unified-next');assert.ok(Number.isFinite(health.artifacts));
   assert.equal((await call({ action: "create" })).status, 401);
