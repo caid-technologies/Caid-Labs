@@ -1,10 +1,16 @@
 "use client";
 import dynamic from "next/dynamic";
+import { WorkspaceHeader } from "@/workspace/src/components/WorkspaceHeader";
 import "@xyflow/react/dist/style.css";
 import "@/workspace/src/styles.css";
 const Workspace = dynamic(() => import("@/workspace/src/App"), {
   ssr: false,
-  loading: () => <p>Opening workspace…</p>,
+  loading: () => (
+    <div className="app-shell">
+      <WorkspaceHeader active="objectives" />
+      <p className="loading-state" role="status">Opening workspace…</p>
+    </div>
+  ),
 });
 export default function WorkspacePage({
   hostedPreview,
@@ -13,11 +19,6 @@ export default function WorkspacePage({
 }) {
   return (
     <div className="evidence-workspace">
-      <nav aria-label="Engineering workspace">
-        <a href="/workspace">Objectives</a> ·{" "}
-        <a href="/changes">Shared changes and sign-in</a> ·{" "}
-        <a href="/graph">Product revisions</a>
-      </nav>
       <Workspace hostedPreview={hostedPreview} />
     </div>
   );

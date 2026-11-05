@@ -61,6 +61,7 @@ export function AssemblyGraph({
   onBack,
   onPropose,
   sample = false,
+  revision,
 }: {
   workflow: Workflow;
   sources: Source[];
@@ -69,6 +70,7 @@ export function AssemblyGraph({
   onBack?: () => void;
   onPropose?: (name: string) => void;
   sample?: boolean;
+  revision?: number;
 }) {
   const [focusedId, setFocused] = useState<string | null>(null),
     [categories, setCategories] = useState<string[]>(
@@ -110,12 +112,14 @@ export function AssemblyGraph({
       category: (i === 0
         ? "overview"
         : (a.category ?? inferCategory(a.name))) as Category,
-      code: a.revision || "Revision not specified",
+      code: a.revision,
       meta:
         a.origin === "description"
           ? "From description"
           : a.origin === "analysis"
-            ? "AI suggestion"
+            ? revision
+              ? "AI generated"
+              : "AI suggestion"
             : "User supplied",
       x: i === 0 ? 420 : 80 + ((i - 1) % 3) * 340,
       y: i === 0 ? 0 : 170 + Math.floor((i - 1) / 3) * 170,
@@ -129,7 +133,7 @@ export function AssemblyGraph({
         label: s.name,
         category: "documents",
         code: s.kind.toUpperCase(),
-        meta: s.kind==="image"?"Visual reference":s.readNotice ?? "Attached reference",
+        meta: s.kind === "image" ? "Visual reference" : "Attached source",
         x: 80 + (i % 3) * 340,
         y: bottom + Math.floor(i / 3) * 150,
         description: s.note || "Open the original to inspect its content.",
@@ -166,7 +170,7 @@ export function AssemblyGraph({
       }),
     );
     return { artifacts, relations };
-  }, [workflow.items, workflow.links, sources, sample]);
+  }, [workflow.items, workflow.links, sources, sample, revision]);
   const visible = useMemo(()=>data.artifacts.filter(a=>categories.includes(a.category)),[data.artifacts,categories]);
   const relations = useMemo(()=>{
     const ids=new Set(visible.map(a=>a.id));
@@ -282,24 +286,44 @@ export function AssemblyGraph({
       aria-label="Product graph workspace"
     >
       <aside className="graph-filters">
-        <button className="text-button mobile-filter-button" onClick={()=>setFiltersOpen(false)}>Close filters</button>
-        <button className="text-button" onClick={onBack}>
-          <ArrowLeft size={15} /> Dashboard
+        <button
+          className="text-button mobile-filter-button"
+          onClick={() => setFiltersOpen(false)}
+        >
+          Close filters
         </button>
+        {onBack && (
+          <button className="text-button" onClick={onBack}>
+            <ArrowLeft size={15} /> Objectives
+          </button>
+        )}
         <div className="graph-summary">
           <GitBranch size={15} />
           <strong>
-            {sample ? "Reference product · Rev C" : "Working product"}
+            {sample
+              ? "Rover example"
+              : revision
+                ? `Revision ${revision}`
+                : "Proposal"}
           </strong>
           <p>
             {data.artifacts.length} artifacts · {data.relations.length}{" "}
             relationships
           </p>
-          <small>
-            {sample ? "Synthetic CAID sample" : "AI suggestions require review"}
-          </small>
+          {sample && <small>Synthetic example</small>}
         </div>
-        <label className="mobile-filter-button">Edge labels<select aria-label="Edge labels" value={labels} onChange={e=>setLabels(e.target.value)}><option value="auto">Auto</option><option value="always">Always</option><option value="off">Off</option></select></label>
+        <label className="mobile-filter-button">
+          Edge labels
+          <select
+            aria-label="Edge labels"
+            value={labels}
+            onChange={(e) => setLabels(e.target.value)}
+          >
+            <option value="auto">Auto</option>
+            <option value="always">Always</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
         <h3>Artifacts</h3>
         {Object.entries(CATEGORY_META)
           .filter(([key]) => data.artifacts.some((a) => a.category === key))
@@ -342,22 +366,31 @@ export function AssemblyGraph({
       <div className="explorer-stage" ref={stage}>
         <header>
           <div>
-            <button className="text-button mobile-filter-button" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}>Filters</button>
-            <button className="text-button mobile-graph-back" onClick={onBack}>
-              <ArrowLeft size={14} />
-              Dashboard
+            <button
+              className="text-button mobile-filter-button"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen(!filtersOpen)}
+            >
+              Filters
             </button>
+            {onBack && (
+              <button
+                className="text-button mobile-graph-back"
+                onClick={onBack}
+              >
+                <ArrowLeft size={14} /> Objectives
+              </button>
+            )}
             <h2>
               {sample
                 ? "Autonomous Inspection Rover"
                 : workflow.items[0]?.name || workflow.target || "Product graph"}
             </h2>
-            <p>
-              {focused
-                ? `${neighbors.size - 1} related artifacts highlighted`
-                : "Overview"}
-              {sample ? " · Reference sample" : ""}
-            </p>
+            {(focused || revision || sample) && (
+              <p className={!focused ? "mobile-graph-revision" : undefined}>
+                {focused ? `${neighbors.size - 1} connections` : sample ? "Example" : `Revision ${revision}`}
+              </p>
+            )}
           </div>
           <label>
             Edge labels
@@ -403,9 +436,6 @@ export function AssemblyGraph({
             product evidence.
           </div>
         )}
-        <footer>
-          Click to focus · click again, background, or Escape to restore
-        </footer>
       </div>
       {part && (
         <aside className="artifact-inspector" aria-label="Artifact inspector">
@@ -436,15 +466,29 @@ export function AssemblyGraph({
               </button>
             )}
           </section>
-          <h3>{sample?'Sample properties':'Properties'}</h3>
-          <dl>{Object.entries(sample?{Identifier:part.meta,...(REFERENCE_PROPERTIES[part.id]??{Type:CATEGORY_META[part.category].label})}:{Identifier:part.id,Origin:part.meta,Status:'Requires review'}).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+          {sample && (
+            <>
+              <h3>Sample properties</h3>
+              <dl>
+                {Object.entries(
+                  REFERENCE_PROPERTIES[part.id] ?? {
+                    Type: CATEGORY_META[part.category].label,
+                  },
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
           {!part.sourceId && (
             <button
               className="propose-from-artifact"
               onClick={() => onPropose?.(part.label)}
             >
               Propose a change
-              <small>Review {part.label} and its dependencies</small>
             </button>
           )}
           <h3>
@@ -472,7 +516,7 @@ export function AssemblyGraph({
                   }
                   <small>{l.label}</small>
                 </button>
-                <p>{l.description}</p>
+                {l.description !== l.label && <p>{l.description}</p>}
                 {l.sourceIds
                   .filter((id) => sources.some((s) => s.id === id))
                   .map((id) => (

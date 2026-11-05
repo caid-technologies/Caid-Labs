@@ -229,3 +229,37 @@
 :where(.evidence-workspace) .artifact-card{height:68px;padding:8px 10px}:where(.evidence-workspace) .artifact-card strong{margin:5px 0 4px;font-size:12px;flex-shrink:0}:where(.evidence-workspace) .source-excerpt{font-size:11px;color:#95a1b0;margin:8px 0}:where(.evidence-workspace) .source-excerpt summary{cursor:pointer}:where(.evidence-workspace) .source-excerpt .evidence-quote{margin-top:10px}:where(.evidence-workspace) .loading-state{padding:32px;color:#9ba8ba}
 :where(.evidence-workspace) .mobile-filter-button{display:none}@media(max-width:1000px){:where(.evidence-workspace) .mobile-filter-button{display:inline-flex;margin-bottom:8px;margin-right:12px}:where(.evidence-workspace) .product-explorer.filters-open .graph-filters{display:block;position:absolute;inset:0 auto 0 0;width:260px;z-index:12;background:#080c14;box-shadow:20px 0 60px #000a}:where(.evidence-workspace) .product-explorer.filters-open .explorer-stage{pointer-events:none}:where(.evidence-workspace) .product-explorer{position:relative}}
 :where(.evidence-workspace) .explorer-stage header button{pointer-events:auto}
+
+/* Shared workspace navigation and saved-product states. */
+:where(.evidence-workspace) .app-shell { min-width:0; width:100%; }
+:where(.evidence-workspace) .workspace-header { display:flex; align-items:center; gap:28px; min-height:64px; flex-shrink:0; padding:0 24px; border-bottom:1px solid var(--line); background:#0d151c; }
+:where(.evidence-workspace) .workspace-brand { display:inline-flex; align-items:center; padding:0; background:none; color:var(--text,#dce5eb); text-decoration:none; font-size:24px; font-weight:700; letter-spacing:-1px; }
+:where(.evidence-workspace) .workspace-brand span { color:var(--accent); }
+:where(.evidence-workspace) .workspace-header nav { display:flex; align-items:center; gap:6px; }
+:where(.evidence-workspace) .workspace-header nav a { padding:10px 12px; border-radius:5px; color:var(--muted); text-decoration:none; font-size:13px; white-space:nowrap; }
+:where(.evidence-workspace) .workspace-header nav a:hover { color:#dce5eb; background:#17232d; }
+:where(.evidence-workspace) .workspace-header nav a[aria-current="page"] { color:#dce5eb; background:#1b2933; }
+:where(.evidence-workspace) .workspace-header-actions { margin-left:auto; display:flex; align-items:center; gap:14px; }
+.evidence-workspace.saved-product-page { height:100dvh; min-width:0; display:flex; flex-direction:column; }
+:where(.evidence-workspace) .product-graph-content { display:flex; flex:1; min-height:0; min-width:0; overflow:hidden; }
+.saved-product-page.evidence-workspace .product-explorer { width:100%; height:auto; min-height:0; flex:1; }
+:where(.evidence-workspace) .product-picker { padding:10px 24px; border-bottom:1px solid var(--line); }
+:where(.evidence-workspace) .product-picker label { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:12px; }
+:where(.evidence-workspace) .product-picker select { padding:7px 10px; max-width:70vw; border:1px solid var(--line); border-radius:5px; background:var(--panel); color:inherit; }
+:where(.evidence-workspace) .graph-page-state { margin:auto; padding:32px 24px; max-width:440px; text-align:center; }
+:where(.evidence-workspace) .graph-page-state h1 { font-size:24px; font-weight:550; margin-bottom:12px; }
+:where(.evidence-workspace) .graph-page-state p { margin-bottom:24px; color:var(--muted); line-height:1.7; }
+:where(.evidence-workspace) .graph-page-state a { text-decoration:none; }
+:where(.evidence-workspace) .graph-page-state a.primary-button { color:#1b2b18; }
+:where(.evidence-workspace) .product-notice { margin:0; padding:12px 24px; color:#ecc8bc; background:#30211d; }
+:where(.evidence-workspace) .mobile-graph-revision { display:none; }
+@media(max-width:1000px) {
+  :where(.evidence-workspace) .mobile-graph-revision { display:block; }
+}
+@media(max-width:700px) {
+  :where(.evidence-workspace) .workspace-header { min-height:58px; gap:14px; padding:0 12px; }
+  :where(.evidence-workspace) .workspace-brand { font-size:21px; }
+  :where(.evidence-workspace) .workspace-header nav { gap:2px; }
+  :where(.evidence-workspace) .workspace-header nav a { padding:9px 6px; font-size:12px; }
+  :where(.evidence-workspace) .workspace-header .save-state { display:none; }
+}

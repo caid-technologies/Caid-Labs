@@ -16,7 +16,6 @@ import {
   CircleHelp,
   FileText,
   GitBranch,
-  Layers2,
   LoaderCircle,
   Menu,
   Paperclip,
@@ -42,6 +41,7 @@ import { BriefView } from "./components/BriefView";
 import { WorkflowEditor, PartsEditor } from "./components/WorkflowEditor";
 import { emptyWorkflow } from "./workflow";
 import { Dialog } from "./components/Dialog";
+import { WorkspaceHeader } from "./components/WorkspaceHeader";
 
 const AssemblyGraph = lazy(() =>
   import("./components/AssemblyGraph").then((m) => ({
@@ -417,57 +417,44 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
   const isDraftEmpty = !draft.request.trim() && !draft.sources.length;
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <button
-          className="brand"
-          onClick={() => {
-            openWorkspace();
-            setView("Dashboard");
-            setExample(false);
-          }}
-          aria-label="CAID workspace"
+      <WorkspaceHeader
+        active="objectives"
+        onHome={() => {
+          openWorkspace();
+          setView("Dashboard");
+          setExample(false);
+        }}
+      >
+        <span
+          role="status"
+          className={`save-state ${saveState === "error" ? "save-error" : ""}`}
         >
-          <Layers2 className="brand-mark" size={23} />
-          caid<span className="brand-period">.</span>
-        </button>
-        <div className="project-breadcrumb">
-          <span>Workspace</span>
-          <ChevronRight size={13} />
-          <strong>{example ? "Rover example" : "Engineering workspace"}</strong>
-        </div>
-        <div className="topbar-right">
-          <span
-            role="status"
-            className={`save-state ${saveState === "error" ? "save-error" : ""}`}
-          >
-            {saveState === "saved" ? (
-              <Check size={12} />
-            ) : (
-              <LoaderCircle
-                size={12}
-                className={saveState === "error" ? "" : "spinning"}
-              />
-            )}
-            {saveState === "saved"
-              ? "Saved locally"
-              : saveState === "saving"
-                ? "Saving…"
-                : saveState === "error"
-                  ? "Not saved"
-                  : "Opening…"}
-          </span>
-          <button className="demo-badge" onClick={() => setAbout(true)}>
-            {HOSTED_PREVIEW ? "Browser preview" : "Local workspace"}
-          </button>
-{view!=="Product graph"&&(          <button
+          {saveState === "saved" ? (
+            <Check size={12} />
+          ) : (
+            <LoaderCircle
+              size={12}
+              className={saveState === "error" ? "" : "spinning"}
+            />
+          )}
+          {saveState === "saved"
+            ? "Saved locally"
+            : saveState === "saving"
+              ? "Saving…"
+              : saveState === "error"
+                ? "Not saved"
+                : "Opening…"}
+        </span>
+        {view !== "Product graph" && (
+          <button
             className="icon-button mobile-menu"
             aria-label="Open navigation"
             onClick={() => setSidebarOpen(!sidebarOpen)}
           >
             <Menu size={19} />
-          </button>)}
-        </div>
-      </header>
+          </button>
+        )}
+      </WorkspaceHeader>
       {errors.length > 0 && (
         <div className="error-banner" role="alert">
           <div>
@@ -575,12 +562,8 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
           <main className="workspace-main">
             {view === "Dashboard" ? (
               <section className="dashboard">
-                <span className="overline">YOUR WORKSPACE</span>
-                <h1>From objective to reviewed change.</h1>
-                <p>
-                  Bring your product description, images and documents. Keep the
-                  evidence and decisions together.
-                </p>
+                <h1>Your workspace</h1>
+                <p>Start with an objective and attach your sources.</p>
                 {HOSTED_PREVIEW && (
                   <p role="status">
                     Browser preview: drafts and files stay in this browser. Live
@@ -605,10 +588,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
                   <article>
                     <GitBranch size={24} />
                     <h2>Proposal graph</h2>
-                    <p>
-                      Explore artifacts and dependencies. Focus a component to
-                      inspect its context.
-                    </p>
+                    <p>Explore parts, sources and their connections.</p>
                     {briefs.length > 0 && (
                       <label>
                         Product context
@@ -635,17 +615,8 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
                         setView("Product graph");
                       }}
                     >
-                      Open product graph
+                      Open graph
                       <ArrowRight size={16} />
-                    </button>
-                    <button
-                      className="text-button"
-                      onClick={() => {
-                        setExample(true);
-                        setView("Product graph");
-                      }}
-                    >
-                      View CAID reference example
                     </button>
                   </article>
                   <article>
@@ -1063,6 +1034,16 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false }: { hostedP
             </dl>
           </div>
           <div className="dialog-footer">
+            <button
+              className="text-button"
+              onClick={() => {
+                setExample(true);
+                setView("Product graph");
+                setAbout(false);
+              }}
+            >
+              Open rover example
+            </button>
             <button className="primary-button" onClick={() => setAbout(false)}>
               Done
             </button>
