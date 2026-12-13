@@ -6,7 +6,7 @@ export function Input({
   onChange,
   multiline = false,
   type = "text",
-  maxLength = 4000,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -23,7 +23,7 @@ export function Input({
           rows={Math.min(12, Math.max(3, Math.ceil(value.length / 80)))}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          maxLength={maxLength}
+          maxLength={maxLength ?? 4000}
         />
       ) : type === "number" ? (
         <input
@@ -39,7 +39,7 @@ export function Input({
           type={type}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          maxLength={type === "number" ? undefined : 200}
+          maxLength={maxLength ?? 200}
         />
       )}
     </label>

@@ -1,11 +1,19 @@
 import { ANALYSIS_LIMITS } from "../../workspace/src/analysis-limits";
+import type { CsvCell } from "../../workspace/src/csv";
 import {
   emptyWorkflow,
+  NO_SUPPORTED_DESIGN,
   validateWorkflow,
   type Item,
   type Link,
 } from "../../workspace/src/workflow";
 import type { Brief } from "../../workspace/src/domain";
+export const verificationMethods = [
+  "calculation",
+  "simulation",
+  "physical test",
+] as const;
+export type VerificationMethod = (typeof verificationMethods)[number];
 export type Requirement = {
   id: string;
   statement: string;
@@ -13,6 +21,8 @@ export type Requirement = {
   operator: ">=" | "<=";
   unit: string;
   conditions: string;
+  /** Existing records predate an explicit verification plan. */
+  verification?: VerificationMethod | "any" | "unselected";
 };
 export type Alternative = {
   id: string;
@@ -24,8 +34,12 @@ export type Alternative = {
 export type Evidence = {
   id: string;
   requirementId: string;
-  kind: "calculation" | "simulation" | "physical test" | "reference";
-  result: number;
+  kind: VerificationMethod | "reference";
+  result: number | null;
+  unit?: string;
+  configuration?: string;
+  sourceId?: string;
+  csvCell?: CsvCell;
   source: string;
   method: string;
   limitations: string;
@@ -41,25 +55,44 @@ export type ChangeContent = {
   selectionReason: string;
   evidence: Evidence[];
   reviewerIds: string[];
+  reviewScopes?: Record<string, string>;
 };
 export type Review = {
   userId: string;
   name: string;
+  scope?: string;
   decision: "approve" | "request changes";
   note: string;
   at: string;
   version: number;
 };
+export type ReviewRound = {
+  baseline: number;
+  reviews: Review[];
+  response?: { note: string; version: number; at: string };
+};
+export type SupersededFailure = {
+  baseline: number;
+  version: number;
+  requirement: Requirement;
+  evidence: Evidence;
+  disposition?: { note: string; version: number; at: string };
+};
 export type Change = {
   proposal?: Brief;
+  reports?: { id: string; name: string; size: number; sha256: string }[];
   id: string;
   product: string;
   baseline: number;
   authorId: string;
+  authorName?: string;
   version: number;
   status: "draft" | "in review" | "changes requested" | "saved";
   content: ChangeContent;
   reviews: Review[];
+  previousRounds?: ReviewRound[];
+  supersededFailures?: SupersededFailure[];
+  submittedVersion?: number;
   createdAt: string;
   updatedAt: string;
   revision?: number;
@@ -94,16 +127,96 @@ export function emptyContent(): ChangeContent {
   };
 }
 
-export function evidencePasses(requirement: Requirement, evidence: Evidence) {
+export function assessEvidence(r: Requirement, e: Evidence) {
+  if (e.kind === "reference")
+    return { status: "reference", label: "Reference only" } as const;
+  if (
+    e.result === null ||
+    !Number.isFinite(e.result) ||
+    !Number.isFinite(r.target)
+  )
+    return {
+      status: "incomplete",
+      label: "Enter a target and result",
+    } as const;
+  // Old evidence used the requirement's units. Never silently convert a new result.
+  if (
+    (e.unit !== undefined || r.verification) &&
+    e.unit?.trim() !== r.unit.trim()
+  )
+    return { status: "units", label: `Expected results in ${r.unit}` } as const;
+  const margin =
+    r.operator === ">=" ? e.result - r.target : r.target - e.result;
+  if (margin < 0)
+    return { status: "failed", label: "Fails entered target", margin } as const;
+  if (r.verification === "unselected")
+    return {
+      status: "incomplete",
+      label: "Choose a verification method",
+    } as const;
+  if (r.verification && r.verification !== "any" && e.kind !== r.verification)
+    return {
+      status: "supporting",
+      label: "Supporting result only",
+      margin,
+    } as const;
+  if (
+    (r.verification || e.unit !== undefined) &&
+    e.kind === "physical test" &&
+    !e.configuration?.trim()
+  )
+    return {
+      status: "incomplete",
+      label: "Identify the tested build or sample",
+    } as const;
+  return { status: "passed", label: "Meets entered target", margin } as const;
+}
+
+export function designChanged(before: ChangeContent, after: ChangeContent) {
+  const design = (v: ChangeContent) =>
+    JSON.stringify([
+      v.request,
+      v.requirements,
+      v.alternatives,
+      v.selectedAlternative,
+      v.graph,
+    ]);
+  return design(before) !== design(after);
+}
+
+export function openRequests(change: Change) {
+  const outstanding = new Map<string, Review>();
+  for (const round of [...(change.previousRounds ?? []), change]) {
+    for (const review of round.reviews) {
+      if (review.decision === "request changes")
+        outstanding.set(review.userId, review);
+      else outstanding.delete(review.userId);
+    }
+  }
+  return [...outstanding.values()];
+}
+
+export function needsResponse(change: Change) {
   return (
-    evidence.kind !== "reference" &&
-    (requirement.operator === ">="
-      ? evidence.result >= requirement.target
-      : evidence.result <= requirement.target)
+    change.previousRounds?.some(
+      (round) =>
+        !round.response &&
+        round.reviews.some((r) => r.decision === "request changes"),
+    ) ?? false
   );
 }
 
-export function blockers(change: Change): string[] {
+export function needsDisposition(change: Change) {
+  return (
+    change.supersededFailures?.some((failure) => !failure.disposition) ?? false
+  );
+}
+
+export function blockers(
+  change: Change,
+  response = "",
+  disposition = "",
+): string[] {
   const c = change.content;
   const issues: string[] = [];
   if (!c.title.trim() || !c.request.trim())
@@ -119,23 +232,63 @@ export function blockers(change: Change): string[] {
     issues.push("Select an alternative and explain the tradeoff.");
   if (option && !option.artifacts.length)
     issues.push("Record the selected alternative’s artifact changes.");
+  // Older drafts could copy the source-gap message into the design itself.
+  if (
+    option?.approach.trim() === NO_SUPPORTED_DESIGN ||
+    option?.artifacts.some((a) => a.after.trim() === NO_SUPPORTED_DESIGN)
+  )
+    issues.push("Replace the source gap with a specific design change.");
+  for (const a of option?.artifacts ?? []) {
+    if (a.before === "Unknown external baseline")
+      issues.push(
+        `${a.id}: record the actual baseline or identify a new part.`,
+      );
+    if (a.before.trim() === a.after.trim())
+      issues.push(
+        `${a.id}: record a change or remove this unchanged artifact.`,
+      );
+  }
   for (const r of c.requirements) {
-    const results = c.evidence.filter(
-      (e) => e.requirementId === r.id && e.kind !== "reference",
+    const name = r.statement || "Untitled requirement";
+    const results = c.evidence
+      .filter((e) => e.requirementId === r.id && e.kind !== "reference")
+      .map((e) => assessEvidence(r, e));
+    const problems = new Set(
+      results
+        .filter((result) =>
+          ["failed", "units", "incomplete"].includes(result.status),
+        )
+        .map((result) => result.label),
     );
-    if (!results.length)
-      issues.push(
-        `${r.statement || "Untitled requirement"}: add a calculation, simulation, or physical test result.`,
-      );
-    else if (results.some((e) => !evidencePasses(r, e)))
-      issues.push(
-        `${r.statement || "Untitled requirement"}: a result fails the requirement.`,
-      );
+    if (r.verification === "unselected")
+      problems.add("Choose a verification method");
+    for (const problem of problems) issues.push(`${name}: ${problem}.`);
+    if (
+      !problems.size &&
+      !results.some((result) => result.status === "passed")
+    ) {
+      const method =
+        r.verification && r.verification !== "any"
+          ? r.verification
+          : "calculation, simulation, or physical test";
+      issues.push(`${name}: add a passing ${method} result.`);
+    }
   }
   if (!c.reviewerIds.length)
     issues.push("Assign at least one independent reviewer.");
   if (c.reviewerIds.includes(change.authorId))
     issues.push("The author cannot be their own reviewer.");
+  for (const request of openRequests(change))
+    if (!c.reviewerIds.includes(request.userId))
+      issues.push(`Keep ${request.name} assigned to resolve their request.`);
+  if (change.status === "changes requested")
+    issues.push("Save your changes before responding to the review.");
+  if (needsResponse(change) && !response.trim())
+    issues.push("Explain how you addressed the requested changes.");
+  if (needsDisposition(change) && !disposition.trim())
+    issues.push(
+      "Explain the failed results and what changed before the retest.",
+    );
   return issues;
 }
 
@@ -176,6 +329,13 @@ export function parseContent(value: unknown): ChangeContent {
     const r = obj(v);
     if (r.operator !== ">=" && r.operator !== "<=")
       throw new Error("Invalid comparison.");
+    if (
+      r.verification !== undefined &&
+      !["any", "unselected", ...verificationMethods].includes(
+        r.verification as string,
+      )
+    )
+      throw new Error("Choose a supported verification method.");
     return {
       id: id(r.id),
       statement: str(r.statement),
@@ -183,6 +343,7 @@ export function parseContent(value: unknown): ChangeContent {
       operator: r.operator,
       unit: str(r.unit, 80),
       conditions: str(r.conditions),
+      ...(r.verification !== undefined ? { verification: r.verification } : {}),
     } as Requirement;
   });
   const alternatives = list(c.alternatives, 10).map((v) => {
@@ -202,20 +363,35 @@ export function parseContent(value: unknown): ChangeContent {
   });
   const evidence = list(c.evidence, 100).map((v) => {
     const e = obj(v);
-    if (
-      !["calculation", "simulation", "physical test", "reference"].includes(
-        e.kind as string,
-      )
-    )
+    if (![...verificationMethods, "reference"].includes(e.kind as string))
       throw new Error("Invalid evidence type.");
     const requirementId = id(e.requirementId);
     if (!requirements.some((r) => r.id === requirementId))
       throw new Error("Evidence must reference an existing requirement.");
+    const cell = e.csvCell === undefined ? undefined : obj(e.csvCell);
+    if (
+      cell &&
+      (!e.sourceId ||
+        e.kind === "reference" ||
+        !Number.isSafeInteger(cell.row) ||
+        Number(cell.row) < 1)
+    )
+      throw new Error(
+        "Choose an original CSV and a valid data row for the result.",
+      );
     return {
       id: id(e.id),
       requirementId,
       kind: e.kind as Evidence["kind"],
-      result: num(e.result),
+      result: e.kind === "reference" && e.result == null ? null : num(e.result),
+      ...(e.unit !== undefined ? { unit: str(e.unit, 80, false) } : {}),
+      ...(e.configuration !== undefined
+        ? { configuration: str(e.configuration, 200, false) }
+        : {}),
+      ...(e.sourceId !== undefined ? { sourceId: str(e.sourceId, 200) } : {}),
+      ...(cell
+        ? { csvCell: { row: Number(cell.row), column: str(cell.column, 200) } }
+        : {}),
       source: str(e.source),
       method: str(e.method),
       limitations: str(e.limitations),
@@ -227,6 +403,16 @@ export function parseContent(value: unknown): ChangeContent {
   const reviewerIds = list(c.reviewerIds, 20).map(id);
   if (new Set(reviewerIds).size !== reviewerIds.length)
     throw new Error("Duplicate reviewer.");
+  const scopes = c.reviewScopes === undefined ? {} : obj(c.reviewScopes);
+  const reviewScopes = Object.fromEntries(
+    Object.entries(scopes)
+      .map(([key, value]) => {
+        if (!reviewerIds.includes(key))
+          throw new Error("Only assigned reviewers can have a review scope.");
+        return [key, str(value, 500, false)];
+      })
+      .filter(([, scope]) => scope),
+  );
   const selectedAlternative = str(c.selectedAlternative, 80, false);
   if (
     selectedAlternative &&
@@ -259,5 +445,6 @@ export function parseContent(value: unknown): ChangeContent {
     selectionReason: str(c.selectionReason, 4000, false),
     evidence,
     reviewerIds,
+    ...(Object.keys(reviewScopes).length ? { reviewScopes } : {}),
   };
 }

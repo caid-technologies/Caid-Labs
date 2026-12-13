@@ -1,0 +1,20 @@
+SHT4X-EVENT | Host simulation of a published driver change
+
+Scope
+Check one temperature and one humidity event in each of two snapshots of Adafruit_SHT4X. Both type tags must be correct. This is a software regression check. All review accounts and decisions in the Caid Labs example are simulated. No upstream review or hardware qualification is implied.
+
+Inputs
+Earlier source, lines 244–261
+https://github.com/adafruit/Adafruit_SHT4X/blob/546b3026caf76597197239919a8f861fa9810100/Adafruit_SHT4x.cpp#L244-L261
+SHA-256  0e867b8bd22d8ae8febe04fda120c4616cc3ebe0dfe39e7b01dad434df675347
+Corrected source, lines 244–261
+https://github.com/adafruit/Adafruit_SHT4X/blob/04434ca2198ffbe74a6e9b3825ab00bf8af9e56f/Adafruit_SHT4x.cpp#L244-L261
+SHA-256  5513a6f08910c9f40ed79834dd9645e275448ee87cab1d0bcaa6309b6cc64bab
+Public change
+https://github.com/adafruit/Adafruit_SHT4X/commit/04434ca2198ffbe74a6e9b3825ab00bf8af9e56f
+
+Method
+Caid Labs scripts/replay-sht4x.mjs verified both full files, extracted the two original event-building functions and compiled each pair in its own C++17 host program. The reference run used Apple Clang 17 on arm64. A small test double supplies two distinct type constants and an event structure. The program sets artificial payloads 21.5 and 47.25, identifiers 14 and 25 and timestamp 1234, then checks payloads, identifiers and timestamps before counting wrong event types. The CSV is the program output. Numeric payloads are synthetic inputs.
+
+Limitations
+Only event construction is exercised. Bus communication, firmware compilation on the target, timing, other entry points, binary layout, hardware accuracy and production behavior are outside this test. Real firmware integration needs a target build, device test and independent human review.

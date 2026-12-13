@@ -2,7 +2,7 @@ import "server-only";
 import { parseProductReference } from "@/workspace/src/product-types";
 import type { AnalysisBaseline } from "@/workspace/src/analysis-contract";
 import type { Revision } from "./changes/model";
-import { revisionGraph } from "./changes/proposal";
+import { revisionGraph, trackArtifactRevisions } from "./changes/proposal";
 import {
   RunStore,
   AnthropicProvider,
@@ -87,6 +87,7 @@ export class AnalysisService {
         ? {
             id: previous.input.baseline.product,
             baseline: previous.input.baseline.revision,
+            artifactId: previous.input.baseline.artifactId,
           }
         : undefined;
       if (JSON.stringify(reference) !== JSON.stringify(originalReference))
@@ -118,11 +119,24 @@ export class AnalysisService {
         .get(reference.id, reference.baseline) as { data: string } | undefined;
       if (!row) throw new WorkspaceError("Product baseline not found.", 404);
       const revision = JSON.parse(row.data) as Revision;
-      const graph = revisionGraph(revision);
+      const versions = Object.create(null);
+      let previous: Revision["artifacts"] | undefined;
+      const history = this.store.db.prepare(
+        "SELECT number, json_extract(data, '$.artifacts') AS manifest FROM revisions WHERE product = ? AND number <= ? ORDER BY number"
+      ).all(reference.id, reference.baseline) as {number: number; manifest: string}[];
+      for (const {number, manifest} of history) {
+        const artifacts = JSON.parse(manifest);
+        trackArtifactRevisions(versions, previous, {number, artifacts});
+        previous = artifacts;
+      }
+      const graph = revisionGraph(revision, versions);
+      if (reference.artifactId && !graph.items.some((item) => item.id === reference.artifactId))
+        throw new WorkspaceError("The target part is missing from this product revision.", 409);
       const sourceIds = new Set(input.sources.map((source) => source.id));
       input.baseline = {
         product: reference.id,
         revision: reference.baseline,
+        ...(reference.artifactId ? { artifactId: reference.artifactId } : {}),
         items: graph.items.map((item) => ({
           ...item,
           sourceIds: item.sourceIds?.filter((id) => sourceIds.has(id)),

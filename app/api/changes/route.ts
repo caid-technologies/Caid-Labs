@@ -174,11 +174,27 @@ export async function POST(request: NextRequest) {
       );
     }
     try {
-      if (data.action === "create")
+      if (data.action === "create") {
+        if (
+          data.baseline !== undefined &&
+          (!Number.isSafeInteger(data.baseline) || Number(data.baseline) < 0)
+        )
+          throw new WorkspaceError("Choose a valid product baseline.");
         return response(
-          { change: store.create(user, text("product", 80), data.content) },
+          {
+            change: store.create(
+              user,
+              text("product", 80),
+              data.content,
+              undefined,
+              [],
+              undefined,
+              data.baseline as number | undefined,
+            ),
+          },
           201,
         );
+      }
       if (!Number.isSafeInteger(data.version) || Number(data.version) < 1)
         throw new WorkspaceError("A valid record version is required.");
       return response({

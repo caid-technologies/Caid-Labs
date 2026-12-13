@@ -1,6 +1,7 @@
 import {parseProductReference, type ProductReference} from "./product-types";
 import {ProposalResult, type ProposalData} from "./analysis-contract";
 import { emptyWorkflow, validateWorkflow, type Workflow } from "./workflow";
+import { planSchema, planSummary, type TeamPlan } from "./team-workflows/plan";
 export type Source = {
   id: string;
   name: string;
@@ -31,6 +32,7 @@ export type NextStep = { id: string; text: string; done: boolean };
 export type {ProductReference} from "./product-types";
 export type Draft = { product?: ProductReference; request: string; sources: Source[]; workflow?: Workflow };
 export type Brief = {
+  teamPlan?: TeamPlan;
   sharedChange?: {id:string;product:string};
   product?: ProductReference;
   alternatives?: ProposalData["options"];
@@ -223,6 +225,7 @@ export function validateBrief(value: unknown): Brief {
   )
     throw new Error("Brief dates are invalid.");
   return {
+    ...(item.teamPlan === undefined ? {} : {teamPlan:planSchema.parse(item.teamPlan)}),
     ...(item.alternatives === undefined ? {} : {alternatives: ProposalResult.shape.options.parse(item.alternatives)}),
     ...(item.sharedChange === undefined ? {} : {sharedChange: (() => {
       const shared=record(item.sharedChange,"Shared change link");
@@ -316,6 +319,7 @@ export function exportMarkdown(value: Brief): string {
       ? [`Immutable input SHA-256: ${plain(brief.analysis.inputHash)}`]
       : []),
     `## Request\n\n${literal(brief.request)}`,
+    ...(brief.teamPlan ? ["## Team workflow",literal(planSummary(brief.teamPlan))] : []),
     ...(brief.workflow
       ? [
           "## Review context",
@@ -438,12 +442,17 @@ export function draftForArtifact(
     items: base?.items ?? [],
     links: base?.links ?? [],
   };
+  const inheritParts = !workflow.items.length && !!base?.items.length;
   return {
     ...draft,
     // Retain both sets: inherited graph references must remain resolvable even
     // when the user already has files attached to an unfinished objective.
     sources: [...new Map([...(context?.sources ?? []), ...draft.sources].map(s => [s.id, s])).values()],
-    workflow: { ...workflow, target, status: "Draft" },
+    workflow: {
+      ...workflow,
+      ...(inheritParts ? { items: base.items, links: base.links, baseline: base.baseline } : {}),
+      target, status: "Draft",
+    },
   };
 }
 

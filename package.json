@@ -15,6 +15,7 @@
     "test:workspace": "vitest run workspace/src",
     "test:analysis": "node --test workspace/server/*.test.mjs",
     "test:http": "node scripts/verify-change-http.mjs",
+    "test:browser": "node scripts/verify-change-http.mjs --browser",
     "check": "npm test && npm run lint && npm run build && npm run test:http",
     "prebuild": "node scripts/prepare-assets.mjs",
     "predev": "node scripts/prepare-assets.mjs"
@@ -26,6 +27,7 @@
     "@xyflow/react": "^12.10.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "fflate": "0.8.4",
     "lucide-react": "^0.544.0",
     "next": "16.3.2",
     "pdfjs-dist": "^5.4.394",
@@ -45,6 +47,7 @@
     "eslint": "9.39.4",
     "eslint-config-next": "16.3.2",
     "fake-indexeddb": "^6.2.4",
+    "playwright": "1.60.0",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "vite": "8.0.13",

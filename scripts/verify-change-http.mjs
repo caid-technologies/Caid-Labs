@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { randomBytes } from "node:crypto";
+import { verifyHardwareTeam } from "./verify-hardware-team.mjs";
 const dir = await mkdtemp(join(tmpdir(), "forma-http-test-"));
 const socket = createServer();
 await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));
@@ -418,6 +419,11 @@ try {
   assert.equal(original.status,200);assert.equal(await original.text(),text);
   assert.equal((await call({action:'submit',id:imported.data.change.id,version:1},login.cookie)).status,400);
   const localPage=await fetch(`${origin}/workspace`);assert.equal(localPage.status,200);assert.ok((await localPage.text()).includes('Objectives'));
+  const exercise = await verifyHardwareTeam({ api, call, author: login.cookie });
+  if (process.argv.includes("--browser")) {
+    const { verifyReviewBrowser } = await import("./verify-review-browser.mjs");
+    await verifyReviewBrowser({ origin, call, author: login.cookie, ...exercise });
+  }
   const logout = await call({ action: "logout" }, login.cookie);
   assert.equal(logout.status, 200);
   assert.equal(

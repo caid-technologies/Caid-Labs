@@ -4,6 +4,7 @@
 // MIT license and changes: docs/auth-template.md.
 
 import { cn } from "@/lib/utils";
+import { requestedGraph } from "@/workspace/src/graph-navigation";
 import {
   identityClient as createClient,
   shareIdentitySession,
@@ -50,7 +51,12 @@ export function LoginForm({
       });
       if (error) throw error;
       await shareIdentitySession(data.session);
-      router.push("/changes");
+      const query = new URLSearchParams(window.location.search);
+      const change = query.get("change");
+      router.push(
+        requestedGraph(query)?.href ??
+          (change ? `/changes?id=${encodeURIComponent(change)}` : "/changes"),
+      );
     } catch (error: unknown) {
       setError(error instanceof Error ? error.message : "An error occurred");
     } finally {

@@ -1,5 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { parseCsv } from "./csv";
+import { csvNumber, parseCsv } from "./csv";
+
+describe("direct CSV measurements", () => {
+  it("counts parsed records after the header, preserves zero and reads scientific notation", () => {
+    const rows = parseCsv(
+      '\uFEFFstation, value\r\n"one, two",0\n\n"multi\nline",-1.23E+2',
+    );
+    expect(csvNumber(rows, { row: 1, column: "value" })).toBe(0);
+    expect(csvNumber(rows, { row: 2, column: "value" })).toBe(-123);
+  });
+  it("rejects ambiguous columns, incomplete rows and invalid indexes", () => {
+    const reference = { row: 1, column: "val" };
+    for (const input of [
+      "val,val\n1,2",
+      "val, other\n1",
+      "value\n1",
+      "val\n1,2",
+    ])
+      expect(() => csvNumber(parseCsv(input), reference)).toThrow();
+    for (const row of [0, -1, 0.1, 2])
+      expect(() =>
+        csvNumber(parseCsv("val\n1"), { ...reference, row }),
+      ).toThrow();
+  });
+  it("never coerces empty values, formulas, mixed units or numerical underflow into a passing zero", () => {
+    for (const value of [
+      '""',
+      " ",
+      "0x00",
+      "=3-3",
+      "0 kg",
+      "NaN",
+      "Infinity",
+      "1e400",
+      "1e-500",
+    ])
+      expect(() =>
+        csvNumber(parseCsv("value\n" + value), { row: 1, column: "value" }),
+      ).toThrow();
+  });
+});
 
 describe("CSV source parsing", () => {
   it("reads quoted commas and escaped quotation marks", () => {

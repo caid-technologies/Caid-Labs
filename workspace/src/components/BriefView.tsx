@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { readRun, feedback, shareBrief } from "../analysis-client";
+import { readRun, feedback, shareBrief, WorkspaceSignInRequired } from "../analysis-client";
 import type { RunResult } from "../analysis-contract";
 import { WorkflowEditor, PartsEditor } from "./WorkflowEditor";
 import { emptyWorkflow } from "../workflow";
@@ -16,6 +16,9 @@ import type { Brief } from "../domain";
 import { exportMarkdown } from "../domain";
 import { SourceCard } from "./Sources";
 import { CsvTable } from "./CsvTable";
+import { PRODUCT_ID_PATTERN } from "../product-types";
+import { exampleProduct, teamPlanIssue } from "../team-workflows/plan";
+import { PlanEditor } from "../team-workflows/PlanEditor";
 
 export function downloadBrief(brief: Brief) {
   const url = URL.createObjectURL(
@@ -36,6 +39,7 @@ export function downloadBrief(brief: Brief) {
 }
 
 export function BriefView({
+  hostedPreview = false,
   brief,
   onFiles,
   busy,
@@ -46,6 +50,7 @@ export function BriefView({
   onDelete,
   onOpenChange,
 }: {
+  hostedPreview?: boolean;
   brief: Brief;
   onFiles: (files: File[]) => void;
   busy: boolean;
@@ -56,22 +61,23 @@ export function BriefView({
   onDelete: () => void;
   onOpenChange: (id: string) => void;
 }) {
-  const [product, setProduct] = useState(brief.product?.id ?? "");
+  const [product, setProduct] = useState(brief.teamPlan?.example ? exampleProduct(brief) : brief.product?.id ?? "");
+  const planIssue = teamPlanIssue(brief);
   const [sharing, setSharing] = useState(false);
   const [shared, setShared] = useState<string | undefined>(
     brief.sharedChange?.id,
   );
-  const [shareError, setShareError] = useState("");
+  const [shareError, setShareError] = useState<Error>();
   async function share() {
     setSharing(true);
-    setShareError("");
+    setShareError(undefined);
     try {
       const result = await shareBrief(brief, product);
       setShared(result.id);
       onChange({ ...brief, sharedChange: { id: result.id, product } });
       onOpenChange(result.id);
     } catch (error) {
-      setShareError(error instanceof Error ? error.message : "Sharing failed.");
+      setShareError(error instanceof Error ? error : new Error("Sharing failed."));
     } finally {
       setSharing(false);
     }
@@ -87,7 +93,7 @@ export function BriefView({
     });
   return (
     <div className="brief-page">
-      <fieldset className="review-fields" disabled={busy}>
+      <fieldset className="review-fields" disabled={busy || sharing}>
         <div className="brief-topline">
           <button className="text-button" onClick={onBack}>
             <ArrowLeft size={16} />
@@ -122,19 +128,21 @@ export function BriefView({
           </p>
         </div>
         <section className="proposal-handoff" aria-label="Shared change review">
-          <h2>Review change</h2>
-          {!shared ? (
+          <h2>{hostedPreview ? "Browser preview" : "Review change"}</h2>
+          {hostedPreview ? (
+            <p>This proposal stays in this browser. Export a copy above. Shared approvals and saved product revisions require a connected team workspace.</p>
+          ) : !shared ? (
             <>
               <p>
-                Review this proposal and its sources before saving a product
-                revision.
+                Share a draft and its original files with your workspace members for review.
+                {brief.product && ` Based on ${brief.product.id} · Revision ${brief.product.baseline}.`}
               </p>
               <label>
                 Product
                 <input
                   value={product}
-                  disabled={!!brief.product || sharing}
-                  pattern="[a-zA-Z0-9_-]{1,80}"
+                  disabled={!!brief.product || !!brief.teamPlan?.example || sharing}
+                  aria-describedby="product-format"
                   maxLength={80}
                   onChange={(e) => setProduct(e.target.value)}
                   placeholder="For example, air-monitor"
@@ -142,11 +150,14 @@ export function BriefView({
               </label>
               <button
                 className="primary-button"
-                disabled={sharing || !/^[a-zA-Z0-9_-]{1,80}$/.test(product)}
+                disabled={sharing || !!planIssue || !PRODUCT_ID_PATTERN.test(product)}
                 onClick={() => void share()}
               >
                 {sharing ? "Opening…" : "Review change"}
               </button>
+              <small id="product-format" aria-live="polite">{planIssue ?? (brief.teamPlan?.example
+                ? "This exercise has a separate example ID. Sharing creates an example draft visible to your team."
+                : "Use a product ID with letters, numbers, dashes or underscores. For an existing product, start from its saved graph.")}</small>
             </>
           ) : (
             <>
@@ -161,7 +172,12 @@ export function BriefView({
           )}
           {shareError && (
             <p role="alert">
-              {shareError} <a href="/auth/login">Sign in</a>
+              {shareError.message}{" "}
+              {shareError instanceof WorkspaceSignInRequired && (
+                <a href="/changes" target="_blank" rel="noopener noreferrer">
+                  Sign in to Changes (new tab)
+                </a>
+              )}
             </p>
           )}
         </section>
@@ -173,9 +189,14 @@ export function BriefView({
         )}
         <div className="brief-grid">
           <div className="brief-main">
+            {brief.teamPlan && <label className="context-field">
+              Change objective
+              <textarea rows={3} value={brief.request} maxLength={12000} onChange={e=>change({request:e.target.value})}/>
+            </label>}
             <WorkflowEditor
               value={brief.workflow}
               team
+              artifactTarget={!!brief.teamPlan}
               evidenceReady={brief.sources.some(
                 (s) =>
                   s.status !== "error" &&
@@ -184,10 +205,12 @@ export function BriefView({
               )}
               onChange={(workflow) => change({ workflow })}
             />
+            {brief.teamPlan && <PlanEditor value={brief.teamPlan} update={teamPlan=>change({teamPlan})}/>}
             <details className="scope-details">
               <summary>Parts and connections in this request</summary>
               <PartsEditor
                 value={brief.workflow ?? emptyWorkflow()}
+                artifactTarget={!!brief.teamPlan}
                 onChange={(workflow) => change({ workflow })}
               />
               <PartsEditor
@@ -197,7 +220,7 @@ export function BriefView({
               />
             </details>
 
-            <details className="scope-details">
+            {!brief.teamPlan && <details className="scope-details">
               <summary>Original objective</summary>
               <textarea
                 aria-label="Your request"
@@ -206,7 +229,7 @@ export function BriefView({
                 value={brief.request}
                 onChange={(event) => change({ request: event.target.value })}
               />
-            </details>
+            </details>}
             <section className="brief-section">
               <div className="section-heading">
                 <h2>Evidence and notes</h2>
@@ -329,7 +352,7 @@ export function BriefView({
             </section>
             <section className="brief-section">
               <div className="section-heading">
-                <h2>Next steps</h2>
+                <h2>{brief.teamPlan ? "Team handoffs" : "Next steps"}</h2>
                 <span className="section-number">03</span>
               </div>
               <div className="steps">
@@ -355,7 +378,14 @@ export function BriefView({
                     >
                       {step.done && <Check size={13} />}
                     </button>
-                    <input
+                    {brief.teamPlan ? <textarea
+                      className="context-input"
+                      rows={3}
+                      maxLength={500}
+                      aria-label={`Next step ${index+1}`}
+                      value={step.text}
+                      onChange={event=>change({nextSteps:brief.nextSteps.map(item=>item.id===step.id ? {...item,text:event.target.value}:item)})}
+                    /> : <input
                       aria-label={`Next step ${index + 1}`}
                       value={step.text}
                       onChange={(event) =>
@@ -367,7 +397,7 @@ export function BriefView({
                           ),
                         })
                       }
-                    />
+                    />}
                     <button
                       className="icon-button"
                       aria-label={`Remove next step ${index + 1}`}

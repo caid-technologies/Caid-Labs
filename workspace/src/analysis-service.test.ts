@@ -149,10 +149,17 @@ it("loads authoritative artifact values and protects baseline identities before 
         "alice",
       ),
     ).rejects.toThrow("baseline changed");
+    await expect(
+      service.create(
+        { ...input, product: { id: "p", baseline: 1, artifactId: "unknown" } },
+        "unknown-target-key-1234",
+        "alice",
+      ),
+    ).rejects.toThrow("target part is missing");
     const run = await service.create(
       {
         ...input,
-        product: { id: "p", baseline: 1 },
+        product: { id: "p", baseline: 1, artifactId: "motor" },
         baseline: { items: [{ id: "forged" }] },
       },
       "valid-request-key-1234",
@@ -186,7 +193,11 @@ it("loads authoritative artifact values and protects baseline identities before 
       ],
     };
     const brief = validateBrief(briefFromRun(draft, result));
-    expect(brief.product).toEqual({ id: "p", baseline: 1 });
+    expect(brief.product).toEqual({ id: "p", baseline: 1, artifactId: "motor" });
+    await expect(service.create(
+      { ...input, product: { id: "p", baseline: 1, artifactId: "mount" } },
+      "valid-request-key-1234", "alice",
+    )).rejects.toThrow("different inputs");
     expect(brief.workflow.items.map((item) => item.id).sort()).toEqual([
       "motor",
       "mount",

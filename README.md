@@ -1,89 +1,149 @@
 # Caid Labs
 
-An engineering workspace for turning an objective and original source files into an editable proposal, an accountable change review, and a saved product revision.
+**A shared workspace for hardware design decisions.**
 
-The earlier local project name was Foundry. Its interface is now a module of this application. There is one Next.js server, one dependency lockfile, one identity boundary, and one durable review/revision store.
+Caid Labs helps engineering teams turn an objective and its source files into a
+proposal, review the evidence with the right people, and keep a record of the
+resulting product revision.
 
-## Workflow
+[Get started](#get-started) · [Architecture](ARCHITECTURE.md) ·
+[Documentation](docs/README.md) · [Roadmap](ROADMAP.md) ·
+[Contributing](CONTRIBUTING.md)
 
-1. Open `/workspace`, describe the objective, and attach images, PDFs, or text/CSV documents.
-2. Generate a source-linked proposal with Anthropic, or deliberately choose local source-text drafting. Failures never substitute a sample result.
-3. Inspect the proposal and its graph, then **Review change** with a product ID to open it in the workspace. Original files are preserved on the server. Citation binding does not establish engineering correctness.
-4. Use the Proposal, Design, Evidence, and Review tabs to define requirements, compare alternatives, record results, and assign reviewers. `/changes` opens this same workspace view directly. Imported source citations do not become passing test evidence.
-5. Save the approved change as an immutable revision. `/graph` reads that same revision and artifact manifest. Its sources open the preserved originals.
-6. Start the next objective from a graph artifact. The product ID and exact baseline travel with it; stale proposals fail visibly rather than adopting a newer baseline.
+![Caid Labs showing a requirement, a linked CSV result, and the original test conditions](docs/assets/review-workspace.png)
 
-Local drafts are preparation, not team approval. The server owns authorship, reviewer decisions, evidence invalidation, conflict checks, and atomic revision creation. Editing design or graph fields invalidates prior verification evidence and reviews. The synthetic rover demonstration lives at `/examples/rover`.
+<sub>A local review using synthetic sensor data. No hardware was tested for this example.</sub>
 
-## Run
+> **Development status** — Caid Labs is under active development. The shared
+> workspace currently supports one team on a single persistent Node server.
+> See the [roadmap](ROADMAP.md) for the work needed before a broader rollout.
 
-Requires Node.js 26 or newer and Python only for the optional synthetic Product pipeline.
+## What you can do
+
+- **Start from an objective.** Attach drawings, images, PDFs, text, or CSV files.
+  Draft from readable source text locally or use a configured model connection
+  to prepare a proposal for human review.
+- **Prepare a team handoff.** Use the workflow library to explore example
+  hardware changes and the disciplines, checks, and evidence they may require.
+  Examples are illustrative and begin without recorded approvals or test results.
+- **Review a change.** Compare alternatives, specify requirements and
+  verification methods, attach reports, and assign reviewers with individual
+  areas of responsibility.
+- **Preserve the decision.** Record objections, retests, and approvals against a
+  versioned change. Save an approved revision and export its record and attached
+  originals with checksums.
+- **Trace the next change.** Explore a saved product graph, open an earlier
+  revision, and start a proposal from a specific artifact.
+
+The application records supplied engineering evidence and review decisions. A
+passing comparison does not establish that a physical test occurred or
+authorize a manufacturing release.
+
+## Get started
+
+You need [Node.js](https://nodejs.org/) 26 or newer and npm.
 
 ```sh
+git clone https://github.com/caid-technologies/caid-labs.git
+cd caid-labs
 npm ci
 cp .env.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000`. To retain a previous browser workspace stored at `http://127.0.0.1:5173`, use `npm run dev -- --hostname 127.0.0.1 --port 5173` after stopping the earlier app at that address. Browser drafts remain tied to their exact browser and origin.
+Open [localhost:3000](http://localhost:3000). Local drafting works without a
+model key. Browser drafts and their source files are stored on that browser and
+origin.
 
-Set `ANTHROPIC_API_KEY` server-side for live evidence → proposal → review, with at most one repair and a final review. The model is selected by `CAID_MODEL`. The workflow is bounded model execution; it does not train itself, operate hardware, or grant release authority.
+To use **Changes**, create a first owner. Run `openssl rand -hex 32`, put the
+result in `FORMA_CHANGE_SETUP_TOKEN` in your ignored `.env.local`, and restart
+the server. On the Changes page, choose **Set up workspace** and use that token.
+Remove it from the environment after setup. The owner can then add reviewers.
+[Setup and hosting details](docs/persistent-change-workflow.md#run-locally)
+cover managed identity, backups, and deployment.
 
-For production on one persistent Node host:
+For optional model-assisted drafting, set `ANTHROPIC_API_KEY` and an
+appropriate `CAID_MODEL` on the server. The application sends the selected
+inputs to the configured provider. Model output is a draft and needs review.
 
-```sh
-npm run build
-npm start
+### Try a hardware workflow
+
+Open **Objectives → Team workflows** at `/workspace`. The local library covers
+24 illustrative workflows across six industries. Open an example to practice,
+or choose **Use my own data** to start a new product. The hosted-preview build
+contains three examples and supports browser editing and Markdown export.
+Existing products start from their saved graph to retain their revision history.
+The [team workflow guide](docs/team-workflows.md) explains the scenarios and their
+limits.
+
+## How the workspace fits together
+
+```text
+Objective + source files
+        ↓
+Local or model-assisted proposal
+        ↓
+Requirements + alternatives + evidence
+        ↓
+Independent review and revision
+        ↓
+Product graph + next change
 ```
 
-`npm start` runs the optimized production server. Set `FORMA_CHANGE_DB` to a durable local-volume database path and `FORMA_CHANGE_ORIGIN` to the exact HTTPS origin. The database contains confidential originals and model inputs; back it up as a unit. Multiple application instances and network filesystems are unsupported by this adapter.
+The Next.js application serves the workspace and APIs. Browser IndexedDB holds
+local preparation. The server's SQLite store owns shared membership, changes,
+original files, and saved revisions. See [ARCHITECTURE.md](ARCHITECTURE.md) for
+the data flow, ownership boundaries, and extension points.
 
-## Identity and team membership
-
-For managed sign-in, configure both `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Use a publishable or legacy anon key, never a secret/service-role key.
-
-Login at `/auth/login` and account registration at `/auth/sign-up` reuse the [Next.js with-Supabase example](https://github.com/vercel/next.js/tree/fa8a15d911069cd894f2c4879f83fc437dcea19d/examples/with-supabase). The same template supplies the confirmation, forgotten-password, and password-update screens. Source attribution and the small application adaptations are recorded in `docs/auth-template.md`.
-
-Add the app's `/changes` and `/auth/update-password` URLs to Supabase's allowed email redirect URLs. Keep email confirmation enabled: the application requires a remotely verified email. Sign-up confirmation and password reset use the project's email sender; configure a [custom email provider](https://supabase.com/docs/guides/auth/auth-smtp) for regular team use. Password login uses Supabase's existing account without requesting a sign-in email.
-
-The server verifies each identity token with Supabase before consulting its own membership and reviewer rules. User-editable provider metadata does not confer a role. Registering a provider account does not grant workspace membership: a verified email may bind only to an allowed member account; the external subject remains bound after that first sign-in.
-
-Set a random `FORMA_CHANGE_SETUP_TOKEN` of at least 32 characters to create the first owner through `/changes`. With Supabase configured, first log in with a confirmed account, then open **Settings** in Changes and submit the owner setup form. Remove the setup token afterwards. The owner adds allowed team emails in the same settings dialog. Without Supabase configuration, the same application uses local password accounts for development or a private single-team deployment.
-
-All engineering APIs share this identity boundary. Analysis runs are private to their submitting member. Published change drafts, original sources, and revisions are shared with the deployment's members. This adapter hosts **one team per database**; organization tenancy, SSO/MFA policy, managed transactional storage, and operational deployment remain separate production work.
-
-## Sources and execution
-
-Live input limits are defined in `workspace/src/analysis-limits.ts`: eight sources, 10 MB per file, 5 MB per image, and 24 MB total; PDFs are bounded to 30 pages and 120,000 text characters. Originals are hashed and stored once by content, with immutable references from each change. Shared snapshots keep source hashes, locators, and selected quotations; full extracted text is read from the original when opened rather than copied into every revision. PDF text is re-parsed from original bytes on the server. Image interpretations and OCR remain unverified observations.
-
-Browser IndexedDB retains local drafts and their originals. Shared changes and model runs use the same durable database, with separate namespaced tables. Sharing is idempotent; retrying the same handoff returns its existing change. Model-run idempotency is scoped to the signed-in member. Cancellation and restart preserve inputs without silently repeating paid work.
-
-Stage timings, token usage, model identity, harness version, source hashes, and failures are recorded. These are execution records, not an engineering accuracy or general speed benchmark.
-
-## Verification
+## Verify a change
 
 ```sh
 npm run check
 ```
 
-This runs domain/store tests, workspace tests, analysis tests, lint, the production build, and production HTTP integration checks with disposable storage and test identities. CI runs the same command. The tests cover the two graph/source regressions, proposal handoff, original-file preservation, stale baselines, review/evidence invalidation, immutable revisions, source access, and analysis ownership. Live provider and real Supabase sessions require separate configured verification.
+This runs the domain, workspace, and analysis tests, lint, the production build,
+and local HTTP integration checks. The build downloads fonts on first use.
 
-The current font setup downloads Geist on the first production build. PDF/OCR workers are copied from pinned dependencies and served locally; no separate frontend install is performed during the build.
+To run the optional browser walkthrough after building:
 
-## Hosting and adapters
+```sh
+npx playwright install chromium
+npm run test:browser
+```
 
-Vercel serves the explicitly labeled browser preview while the durable SQLite adapter is unavailable there. Shared changes and live analysis refuse ephemeral serverless storage. Enabling those capabilities on Vercel requires a managed transactional store and a durable worker while preserving the existing gates.
+The browser checks use temporary local data and test accounts. They do not
+contact a physical device or establish production readiness.
 
-The older Hugging Face/NVIDIA/local inference and optional OpenCAD adapters remain available behind the shared authentication boundary. Their synthetic Product pipeline and geometry realization do not replace measured verification or independent review. See `docs/inference-architecture.md`, `docs/opencad-integration.md`, and `docs/persistent-change-workflow.md`.
+## Project status
 
-## Source ownership
+The current storage adapter uses a durable local SQLite volume and supports one
+team per deployment. The application deliberately disables shared persistence
+on Vercel's ephemeral filesystem. Managed transactional storage, operating
+procedures, and validation with real engineering teams remain future work.
 
-- `lib/changes/model.ts`, `store.ts`: change invariants, membership, source storage, and revision authority.
-- `lib/changes/proposal.ts`: validated proposal handoff and revision-to-graph projection.
-- `lib/changes/http.ts`: shared identity, origin, and request boundaries.
-- `lib/analysis.server.ts`: per-member model dispatch; `workspace/server/harness.mjs` owns bounded execution.
-- `workspace/src/`: objective, file intake, proposal editing, and graph components inside Next.js.
-- `workspace/src/changes`: the reusable change-review controller and form components.
-- `app/workspace` and `app/changes`: entry points into the same workspace shell; `app/graph` projects saved product history.
+The [hardware team audit](docs/hardware-team-audit.md) records the initial
+walkthrough, implemented fixes, test evidence, and open pilot questions. The
+separate `/examples/rover` route and its engineering assets use synthetic data.
 
-General-Hardware informs evidence-gap presentation and bounded execution policy. Payment, research, and packet-order infrastructure remains outside this workspace.
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [Architecture](ARCHITECTURE.md) | Runtime, data ownership, and review boundaries |
+| [Coding principles](CODING_PRINCIPLES.md) | How to shape and verify changes |
+| [Contributing](CONTRIBUTING.md) | Local development and pull requests |
+| [Roadmap](ROADMAP.md) | Priorities and outstanding work |
+| [Change workflow](docs/persistent-change-workflow.md) | Setup, evidence, reviews, and operations |
+| [Team workflows](docs/team-workflows.md) | Illustrative industry scenarios and pilot handoffs |
+| [Documentation index](docs/README.md) | Current and historical technical guides |
+
+## License
+
+This repository does not currently include a project-wide license. Attribution
+and the license for the adapted Supabase authentication example are in
+[docs/auth-template.md](docs/auth-template.md).
+
+The project history is carried forward from
+[deanhu0822/caid-labs](https://github.com/deanhu0822/caid-labs). Some existing
+environment variables and the separate synthetic demonstration retain their
+earlier `FORMA_` names for compatibility.

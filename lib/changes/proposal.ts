@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { normalizeInput } from "../../workspace/server/harness.mjs";
 import { validateBrief, type Source } from "../../workspace/src/domain";
-import { emptyWorkflow } from "../../workspace/src/workflow";
+import {
+  exampleProduct,
+  teamPlanIssue,
+} from "../../workspace/src/team-workflows/plan";
+import {
+  emptyWorkflow,
+  NO_SUPPORTED_DESIGN,
+} from "../../workspace/src/workflow";
 import {
   emptyContent,
   type ChangeContent,
@@ -19,6 +26,19 @@ export async function importProposal(
   files: unknown,
 ) {
   const brief = validateBrief(value);
+  const plan = brief.teamPlan;
+  if (plan) {
+    if (brief.product || brief.analysis || brief.alternatives)
+      throw new WorkspaceError(
+        "Start the team workflow as a separate proposal.",
+      );
+    if (plan.example && product !== exampleProduct(brief))
+      throw new WorkspaceError(
+        "Keep this example separate from actual product records.",
+      );
+    const issue = teamPlanIssue(brief);
+    if (issue) throw new WorkspaceError(issue);
+  }
   if (brief.product && brief.product.id !== product)
     throw new WorkspaceError(
       "Use the product associated with this proposal or start a new objective.",
@@ -87,6 +107,21 @@ export async function importProposal(
     );
   const graph = brief.workflow ?? emptyWorkflow();
   const baseline = store.manifest(product);
+  const before = (id: string) =>
+    Object.hasOwn(baseline, id) ? baseline[id] : "Unknown external baseline";
+  if (brief.product?.artifactId) {
+    const { artifactId, baseline: revision } = brief.product;
+    const saved = store.revision(product, revision);
+    if (
+      !saved ||
+      !revisionGraph(saved).items.some((item) => item.id === artifactId) ||
+      !graph.items.some((item) => item.id === artifactId)
+    )
+      throw new WorkspaceError(
+        "The target artifact is missing. Open the latest graph to prepare this change.",
+        409,
+      );
+  }
   for (const option of brief.alternatives ?? []) {
     if (
       option.affectedIds.some(
@@ -107,22 +142,58 @@ export async function importProposal(
     tradeoffs: option.rationale,
     artifacts: option.affectedIds.map((id) => ({
       id,
-      before: baseline[id] ?? "Unknown external baseline",
+      before: before(id),
       after: option.change,
     })),
   }));
-  if (!alternatives.length && graph.proposed.trim())
+  if (plan) {
+    // Use the author's current fields, never stale wording from the sample file.
+    const candidate = (
+      id: string,
+      title: string,
+      approach: string,
+      tradeoffs: string,
+    ) => ({
+      id,
+      title,
+      approach,
+      tradeoffs,
+      artifacts: [
+        {
+          id: graph.target.trim(),
+          before: graph.current!.trim(),
+          after: approach.trim(),
+        },
+      ],
+    });
+    alternatives.push(
+      candidate("primary", "Proposed change", graph.proposed, plan.tradeoff),
+      candidate("alternate", "Second option", plan.other, plan.otherTradeoff),
+    );
+  }
+  if (
+    !alternatives.length &&
+    graph.proposed.trim() &&
+    graph.proposed.trim() !== NO_SUPPORTED_DESIGN
+  )
     alternatives.push({
       id: "proposal",
       title: "Proposed approach",
       approach: graph.proposed,
       tradeoffs:
         "Review source applicability and unresolved questions before selecting.",
-      artifacts: graph.items.map((item) => ({
-        id: item.id,
-        before: baseline[item.id] ?? "Unknown external baseline",
-        after: graph.proposed,
-      })),
+      // A general proposal does not establish which parts in an assembly change.
+      artifacts: graph.items
+        .filter((item) =>
+          brief.product?.artifactId
+            ? item.id === brief.product.artifactId
+            : graph.items.length === 1 || item.id === graph.target,
+        )
+        .map((item) => ({
+          id: item.id,
+          before: before(item.id),
+          after: graph.proposed,
+        })),
     });
   if (alternatives.length === 1)
     alternatives.push({
@@ -136,6 +207,13 @@ export async function importProposal(
     });
   const content = {
     ...emptyContent(),
+    ...(plan
+      ? {
+          requirements: [
+            { ...plan.check, id: "check-1", target: plan.check.target! },
+          ],
+        }
+      : {}),
     title: brief.title,
     request: brief.request,
     alternatives,
@@ -163,7 +241,10 @@ export async function importProposal(
 }
 
 /** Product views are projections of saved revisions. Drafts never advance the head. */
-export function revisionGraph(revision: Revision) {
+export function revisionGraph(
+  revision: Revision,
+  artifactRevisions: Record<string, number> = {},
+) {
   const graph = revision.snapshot.content.graph ?? { items: [], links: [] };
   const items = new Map(graph.items.map((item) => [item.id, item]));
   for (const [id, value] of Object.entries(revision.artifacts)) {
@@ -172,13 +253,15 @@ export function revisionGraph(revision: Revision) {
       ...item,
       id,
       name: item?.name || id,
-      revision: String(revision.number),
+      revision:
+        item?.revision || String(artifactRevisions[id] ?? revision.number),
       description: value,
     });
   }
   return {
     product: revision.product,
     revision: revision.number,
+    artifactRevisions: { ...artifactRevisions },
     digest: revision.digest,
     changeId: revision.changeId,
     sources:
@@ -212,5 +295,39 @@ export function revisionGraph(revision: Revision) {
       ) ?? [],
     items: [...items.values()],
     links: graph.links,
+  };
+}
+
+/** The product revision and the last revision that changed each value differ. */
+export function trackArtifactRevisions(
+  versions: Record<string, number>,
+  previous: Record<string, string> | undefined,
+  current: Pick<Revision, "artifacts" | "number">,
+) {
+  for (const [id, value] of Object.entries(current.artifacts))
+    if (!Object.hasOwn(versions, id) || previous?.[id] !== value)
+      versions[id] = current.number;
+}
+
+export function productGraphs(revisions: Revision[], requested: string | null) {
+  const latest = new Map<string, ReturnType<typeof revisionGraph>>();
+  const history: ReturnType<typeof revisionGraph>[] = [];
+  const versions = new Map<string, Record<string, number>>();
+  const manifests = new Map<string, Record<string, string>>();
+  for (const revision of [...revisions].sort((a, b) => a.number - b.number)) {
+    const { product, artifacts } = revision;
+    const previous = versions.get(product) ?? Object.create(null);
+    trackArtifactRevisions(previous, manifests.get(product), revision);
+    manifests.set(product, artifacts);
+    versions.set(product, previous);
+    const graph = revisionGraph(revision, previous);
+    latest.set(product, graph);
+    if (product === requested) history.push(graph);
+  }
+  return {
+    products: [...latest.values()].sort((a, b) =>
+      a.product.localeCompare(b.product),
+    ),
+    ...(requested ? { history: history.reverse() } : {}),
   };
 }

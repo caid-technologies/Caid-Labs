@@ -1,0 +1,3 @@
+method,driver_commit,events_checked,temperature_tag,humidity_tag,event_type_errors
+host_simulation,546b3026caf76597197239919a8f861fa9810100,2,match,wrong,1
+host_simulation,04434ca2198ffbe74a6e9b3825ab00bf8af9e56f,2,match,match,0

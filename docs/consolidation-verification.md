@@ -1,5 +1,7 @@
 # Workspace consolidation verification
 
+The [December 13 hardware team audit](hardware-team-audit.md) adds local Chromium and multi-account evidence. The earlier environment notes below describe the original consolidation. Hosted identity and production storage still need separate verification.
+
 The objective workspace is integrated into the main Next.js application. The canonical product history is the reviewed change/revision store; graph views are projections, and browser drafts remain preparation.
 
 ## Requirements and evidence
@@ -29,6 +31,12 @@ On November 4, 2026, `npm run check` passed: 22 domain/store tests, 101 workspac
 
 The supplied Supabase URL and publishable key are configured only in the ignored, private `.env.local`. The real project responded to the auth-settings check, reported email sign-in enabled, and rejected an invalid session. Supabase accepted one test sign-in link request on November 4, 2026. The recipient subsequently reported an email rate-limit error, then a verified-email screen and a change register after opening the newest email. The custom email-link interface has since been replaced with the requested upstream password forms. However, the actual running app and its confirmed database still report no owner or member binding. The browser address is needed to resolve this discrepancy; real owner setup is not established by the recipient report alone. The new password forms have been checked through production HTTP responses and a local test identity issuer; no real password login, account registration, or reset email has been submitted during this change. Fresh browser visual QA is pending because local browser use is disabled in Work settings. These limits must remain visible when assessing release readiness.
 
-Changes remain local on `codex/unify-engineering-workspace`, as requested. No branch or pull request has been published, and the GitHub workflow has not been run remotely.
+At the November 2026 consolidation, changes remained local on
+`codex/unify-engineering-workspace`. The GitHub workflow had not been run
+remotely at that point.
 
-The SQLite adapter remains single-host and single-team. Vercel retains an explicitly labeled browser preview until a managed transactional adapter and durable worker are configured. No production deployment, live engineering accuracy benchmark, hardware operation, or release certification is established by these checks.
+The SQLite adapter remains single-host and single-team. A build with
+`VERCEL=1` provides a browser preview until a managed transactional adapter
+and durable worker are configured. A deployed alias is managed separately. No
+production deployment, live engineering accuracy benchmark, hardware operation,
+or release certification is established by these historical checks.

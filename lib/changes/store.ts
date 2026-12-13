@@ -1,4 +1,7 @@
-import {PRODUCT_ID_PATTERN} from "../../workspace/src/product-types";
+import { PRODUCT_ID_PATTERN } from "../../workspace/src/product-types";
+import { ANALYSIS_LIMITS } from "../../workspace/src/analysis-limits";
+import { csvNumber, parseCsv } from "../../workspace/src/csv";
+import type { AnalysisSource } from "../../workspace/src/analysis-contract";
 import { DatabaseSync } from "node:sqlite";
 import {
   createHash,
@@ -9,8 +12,13 @@ import {
 } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { mergeGraph } from "./merge-graph";
 import {
+  assessEvidence,
   blockers,
+  designChanged,
+  needsResponse,
   parseContent,
   type Change,
   type Review,
@@ -160,6 +168,12 @@ export class ChangeStore {
     );
     if (!account || !valid)
       throw new WorkspaceError("Email or password is incorrect.", 401);
+    // A successful sign-in should not exhaust the team's failed-attempt budget.
+    this.db
+      .prepare(
+        "UPDATE attempts SET count = max(count - 1, 0) WHERE bucket = 'login'",
+      )
+      .run();
     const token = randomBytes(32).toString("hex");
     this.db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now());
     this.db
@@ -207,11 +221,14 @@ export class ChangeStore {
         .all() as { data: string }[]
     ).map((r) => JSON.parse(r.data));
   }
-  manifest(product: string): Record<string, string> {
+  revision(product: string, number: number): Revision | undefined {
     const row = this.db
       .prepare("SELECT data FROM revisions WHERE product=? AND number=?")
-      .get(product, this.head(product)) as { data: string } | undefined;
-    return row ? (JSON.parse(row.data) as Revision).artifacts : {};
+      .get(product, number) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as Revision) : undefined;
+  }
+  manifest(product: string): Record<string, string> {
+    return this.revision(product, this.head(product))?.artifacts ?? {};
   }
   checkBaseline(c: Change) {
     if (c.baseline !== this.head(c.product))
@@ -298,10 +315,9 @@ export class ChangeStore {
           409,
         );
       const parsed = parseContent(content);
-      const baseline = this.revisions().find(
-        (r) => r.product === product && r.number === this.head(product),
-      );
-      parsed.graph ??= baseline?.snapshot.content.graph;
+      const baseline = this.revision(product, this.head(product));
+      if (baseline?.snapshot.content.graph)
+        parsed.graph ??= baseline.snapshot.content.graph;
       if (!proposal && baseline?.snapshot.proposal)
         proposal = {
           ...baseline.snapshot.proposal,
@@ -316,6 +332,7 @@ export class ChangeStore {
           product,
           baseline: this.head(product),
           authorId: actor.id,
+          authorName: actor.name,
           version: 1,
           status: "draft",
           content: parsed,
@@ -349,13 +366,15 @@ export class ChangeStore {
           .prepare("INSERT INTO change_sources VALUES (?,?,?,?)")
           .run(change.id, source.id, source.mime, sha256);
       }
-      if (!sourceFiles.length && baseline)
-        this.db
-          .prepare(
-            "INSERT INTO change_sources SELECT ?,source_id,mime,sha256 FROM change_sources WHERE change_id=?",
-          )
-          .run(change.id, baseline.changeId);
-      this.checkGraphSources(change.id, parsed.graph);
+      // Reports are evidence for one change only. Only design references carry over.
+      if (!sourceFiles.length && baseline) {
+        const inherit = this.db.prepare(
+          "INSERT INTO change_sources SELECT ?,source_id,mime,sha256 FROM change_sources WHERE change_id=? AND source_id=?",
+        );
+        for (const source of baseline.snapshot.proposal?.sources ?? [])
+          inherit.run(change.id, baseline.changeId, source.id);
+      }
+      this.checkSources(change, parsed);
       if (importKey)
         this.db
           .prepare("INSERT INTO imports VALUES (?,?,?,?)")
@@ -363,23 +382,193 @@ export class ChangeStore {
       return change;
     });
   }
-  checkGraphSources(
-    changeId: string,
-    graph: import("./model").ProductGraph | undefined,
-  ) {
-    if (!graph) return;
+  private checkSources(change: Change, content: Change["content"]) {
+    const { graph } = content;
     const ids = new Set(
       (
         this.db
           .prepare("SELECT source_id FROM change_sources WHERE change_id=?")
-          .all(changeId) as { source_id: string }[]
+          .all(change.id) as { source_id: string }[]
       ).map((row) => row.source_id),
     );
+    const tables = new Map<string, string[][]>();
+    for (const e of content.evidence) {
+      if (
+        e.sourceId &&
+        (!ids.has(e.sourceId) ||
+          !(
+            change.proposal?.sources.some((s) => s.id === e.sourceId) ||
+            change.reports?.some((s) => s.id === e.sourceId)
+          ))
+      )
+        throw new WorkspaceError(
+          "Evidence must link to an original file on this change.",
+        );
+      if (e.csvCell && e.sourceId) {
+        let rows = tables.get(e.sourceId);
+        if (!rows) {
+          const file = [
+            ...(change.reports ?? []),
+            ...(change.proposal?.sources ?? []),
+          ].find((f) => f.id === e.sourceId);
+          const record = this.db
+            .prepare(
+              "SELECT mime,bytes FROM sources WHERE change_id=? AND source_id=?",
+            )
+            .get(change.id, e.sourceId) as
+            | { mime: string; bytes: Uint8Array }
+            | undefined;
+          if (
+            !record ||
+            !file ||
+            record.mime !== "text/csv" ||
+            record.bytes.length > 4 * ANALYSIS_LIMITS.textCharacters ||
+            createHash("sha256").update(record.bytes).digest("hex") !==
+              file.sha256
+          )
+            throw new WorkspaceError(
+              "Select a verified CSV file on this change.",
+            );
+          rows = parseCsv(
+            new TextDecoder("utf-8", { fatal: true }).decode(record.bytes),
+          );
+          tables.set(e.sourceId, rows);
+        }
+        if (csvNumber(rows, e.csvCell) !== e.result)
+          throw new WorkspaceError(
+            "The entered result does not match the selected CSV cell. Check the row and column.",
+          );
+      }
+    }
+    if (!graph) return;
     for (const item of [...graph.items, ...graph.links])
-      if (item.sourceIds?.some((id) => !ids.has(id)))
+      if (
+        item.sourceIds?.some(
+          (id) =>
+            !ids.has(id) || change.reports?.some((report) => report.id === id),
+        )
+      )
         throw new WorkspaceError(
           "Product graph refers to missing source evidence.",
         );
+  }
+  reportDraft(actor: User, id: string, version: number) {
+    const change = this.get(id);
+    if (actor.id !== change.authorId)
+      throw new WorkspaceError("Only the author can attach a report.", 403);
+    if (change.version !== version || change.status !== "draft")
+      throw new WorkspaceError(
+        "Reload the change and save a draft before attaching reports.",
+        409,
+      );
+    return change;
+  }
+  attachReport(actor: User, id: string, version: number, file: AnalysisSource) {
+    return this.transaction(() => {
+      const change = this.reportDraft(actor, id, version);
+      const bytes = Buffer.from(file.data, "base64");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const reports = (change.reports ??= []);
+      if (reports.some((r) => r.sha256 === sha256)) return change;
+      if (
+        !bytes.length ||
+        bytes.length > ANALYSIS_LIMITS.fileBytes ||
+        reports.length >= ANALYSIS_LIMITS.sources ||
+        reports.reduce((n, r) => n + r.size, bytes.length) >
+          ANALYSIS_LIMITS.totalBytes
+      )
+        throw new WorkspaceError(
+          "Keep reports to eight files and 24 MB total per change.",
+          413,
+        );
+      const sourceId = randomUUID();
+      this.db
+        .prepare("INSERT OR IGNORE INTO source_files VALUES (?,?)")
+        .run(sha256, bytes);
+      this.db
+        .prepare("INSERT INTO change_sources VALUES (?,?,?,?)")
+        .run(id, sourceId, file.mime, sha256);
+      reports.push({
+        id: sourceId,
+        name: file.name,
+        size: bytes.length,
+        sha256,
+      });
+      change.version += 1;
+      change.updatedAt = now();
+      return this.write(change, actor, "attached report");
+    });
+  }
+  private resetReview(c: Change) {
+    if (c.reviews.length) {
+      c.previousRounds ??= [];
+      c.previousRounds.push({ baseline: c.baseline, reviews: c.reviews });
+    }
+    c.reviews = [];
+    delete c.submittedVersion;
+    c.status = "draft";
+  }
+  private replaceContent(c: Change, content: Change["content"]) {
+    // Keep negative test records even if the author replaces the entire design.
+    // Only the previous server record can enter this history.
+    for (const evidence of c.content.evidence) {
+      const requirement = c.content.requirements.find(
+        (r) => r.id === evidence.requirementId,
+      );
+      if (
+        !requirement ||
+        assessEvidence(requirement, evidence).status !== "failed"
+      )
+        continue;
+      if (content.evidence.some((e) => isDeepStrictEqual(e, evidence)))
+        continue;
+      (c.supersededFailures ??= []).push({
+        baseline: c.baseline,
+        version: c.version,
+        requirement,
+        evidence,
+      });
+    }
+    c.content = content;
+    this.resetReview(c);
+  }
+  private rebase(c: Change) {
+    const current = this.revision(c.product, this.head(c.product));
+    if (!current || c.baseline === current.number)
+      throw new WorkspaceError(
+        "This change is already on the latest revision.",
+        409,
+      );
+    const base = this.revision(c.product, c.baseline);
+    const sources = (change?: Change) =>
+      new Map(change?.proposal?.sources.map((s) => [s.id, s.sha256]) ?? []);
+    // Do not switch a draft's underlying documents without the author's review.
+    if (
+      !isDeepStrictEqual(sources(base?.snapshot), sources(current.snapshot)) &&
+      !isDeepStrictEqual(sources(c), sources(current.snapshot))
+    )
+      throw new WorkspaceError(
+        "The baseline source files changed. Start from the latest graph to review the new originals. This draft is unchanged.",
+        409,
+      );
+    try {
+      const graph = mergeGraph(
+        base?.snapshot.content.graph,
+        c.content.graph,
+        current.snapshot.content.graph,
+      );
+      this.replaceContent(
+        c,
+        parseContent({ ...c.content, graph, evidence: [] }),
+      );
+    } catch (error) {
+      throw new WorkspaceError(
+        error instanceof Error ? error.message : "Graph conflict.",
+        409,
+      );
+    }
+    this.checkSources(c, c.content);
+    c.baseline = current.number;
   }
   checkReviewers(ids: string[], author: string) {
     const users = this.users();
@@ -399,7 +588,7 @@ export class ChangeStore {
       const c = this.get(id);
       if (version !== c.version)
         throw new WorkspaceError(
-          "This change was updated elsewhere. Reload before continuing; your unsaved text is still in the editor.",
+          "This change was updated elsewhere. Refresh to see the latest version.",
           409,
         );
       if (c.status === "saved")
@@ -415,30 +604,64 @@ export class ChangeStore {
       if (action === "edit") {
         const content = parseContent(payload.content);
         this.checkReviewers(content.reviewerIds, c.authorId);
-        this.checkGraphSources(c.id, content.graph);
-        const design = (v: typeof content) =>
-          JSON.stringify([
-            v.requirements,
-            v.alternatives,
-            v.selectedAlternative,
-            v.graph,
-          ]);
-        if (design(content) !== design(c.content) && c.content.evidence.length)
+        this.checkSources(c, content);
+        if (designChanged(c.content, content) && c.content.evidence.length) {
+          if (
+            content.evidence.some(
+              (e) =>
+                !c.content.evidence.some((old) => isDeepStrictEqual(old, e)),
+            )
+          )
+            throw new WorkspaceError(
+              "Save the design first, then add fresh evidence. No changes were saved.",
+            );
           content.evidence = [];
-        c.content = content;
-        c.reviews = [];
-        c.status = "draft";
+        }
+        this.replaceContent(c, content);
       } else if (action === "rebase") {
-        c.baseline = this.head(c.product);
-        c.content.evidence = [];
-        c.reviews = [];
-        c.status = "draft";
+        this.rebase(c);
       } else if (action === "submit") {
-        const issues = blockers(c);
+        if (c.status !== "draft")
+          throw new WorkspaceError(
+            c.status === "changes requested"
+              ? "Save your changes before responding to the review."
+              : "This change is already in review.",
+            409,
+          );
+        const response =
+          typeof payload.response === "string" ? payload.response.trim() : "";
+        const disposition =
+          typeof payload.disposition === "string"
+            ? payload.disposition.trim()
+            : "";
+        if (response.length > 4000 || disposition.length > 4000)
+          throw new WorkspaceError(
+            "Shorten each response to 4,000 characters.",
+          );
+        const issues = blockers(c, response, disposition);
         if (issues.length) throw new WorkspaceError(issues.join(" "));
+        this.checkSources(c, c.content);
         this.checkBaseline(c);
+        if (needsResponse(c)) {
+          for (const round of c.previousRounds ?? [])
+            if (
+              !round.response &&
+              round.reviews.some((r) => r.decision === "request changes")
+            )
+              round.response = {
+                note: response,
+                version: c.version,
+                at: now(),
+              };
+        }
+        for (const failure of c.supersededFailures ?? [])
+          failure.disposition ??= {
+            note: disposition,
+            version: c.version,
+            at: now(),
+          };
+        c.submittedVersion = c.version + 1;
         c.status = "in review";
-        c.reviews = [];
       } else if (action === "review") {
         if (
           c.status !== "in review" ||
@@ -450,6 +673,11 @@ export class ChangeStore {
             403,
           );
         this.checkBaseline(c);
+        if (c.reviews.some((r) => r.userId === actor.id))
+          throw new WorkspaceError(
+            "Your decision was already recorded in this round.",
+            409,
+          );
         if (
           payload.decision !== "approve" &&
           payload.decision !== "request changes"
@@ -466,12 +694,15 @@ export class ChangeStore {
         const review: Review = {
           userId: actor.id,
           name: actor.name,
+          ...(c.content.reviewScopes?.[actor.id]
+            ? { scope: c.content.reviewScopes[actor.id] }
+            : {}),
           decision: payload.decision,
           note: payload.note.trim(),
           at: now(),
           version: c.version,
         };
-        c.reviews = [...c.reviews.filter((r) => r.userId !== actor.id), review];
+        c.reviews.push(review);
         if (review.decision === "request changes")
           c.status = "changes requested";
       } else if (action === "save") {
@@ -486,7 +717,9 @@ export class ChangeStore {
             "All checks and assigned independent reviews must pass before saving.",
           );
         this.checkBaseline(c);
+        this.checkSources(c, c.content);
         c.status = "saved";
+        c.authorName ??= actor.name;
         c.revision = c.baseline + 1;
       } else throw new WorkspaceError("Unknown action.");
       c.version += 1;

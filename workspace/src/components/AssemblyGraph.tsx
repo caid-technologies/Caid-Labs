@@ -20,10 +20,10 @@ import {
   REFERENCE_PROPERTIES,
   CATEGORY_META,
   EDGE_META,
-  type Category,
 } from "../rover";
 import type { Source } from "../domain";
 import type { Workflow } from "../workflow";
+import { suggestedCategory } from "../product-types";
 
 function ArtifactNode({ data, selected, id }: NodeProps) {
   return (
@@ -45,14 +45,6 @@ function ArtifactNode({ data, selected, id }: NodeProps) {
   );
 }
 const nodeTypes = { artifact: ArtifactNode };
-const inferCategory = (name: string): Category =>
-  /enclosure|housing|mount|chassis|wheel/i.test(name)
-    ? "mechanical"
-    : /firmware|software|service/i.test(name)
-      ? "firmware"
-      : /test/i.test(name)
-        ? "tests"
-        : "pcb";
 export function AssemblyGraph({
   workflow,
   sources,
@@ -62,15 +54,17 @@ export function AssemblyGraph({
   onPropose,
   sample = false,
   revision,
+  artifactRevisions,
 }: {
   workflow: Workflow;
   sources: Source[];
   onChange?: (w: Workflow) => void;
   onSource: (id: string) => void;
   onBack?: () => void;
-  onPropose?: (name: string) => void;
+  onPropose?: (name: string, id: string) => void;
   sample?: boolean;
   revision?: number;
+  artifactRevisions?: Record<string, number>;
 }) {
   const [focusedId, setFocused] = useState<string | null>(null),
     [categories, setCategories] = useState<string[]>(
@@ -106,12 +100,24 @@ export function AssemblyGraph({
           sourceIds: [] as string[],
         })),
       };
-    const artifacts = workflow.items.map((a, i) => ({
+    // Place unconnected manifest entries alongside or below the originals,
+    // so a reference line does not run through an unrelated BOM or firmware node.
+    const connected = new Set(workflow.links.flatMap((link) => [link.from, link.to]));
+    const positioned = workflow.items.filter((item, i) =>
+      !i || !sources.length || item.sourceIds?.length || connected.has(item.id));
+    const slots = new Map(positioned.map((item, i) => [item.id, i]));
+    const bottom = 200 + Math.ceil(Math.max(0, positioned.length - 1) / 3) * 170;
+    const lowerRow = (slot: number) => ({
+      x: 80 + (slot % 3) * 340,
+      y: bottom + Math.floor(slot / 3) * 150,
+    });
+    let detached = sources.length;
+    const artifacts = workflow.items.map((a) => {
+      const i = slots.get(a.id);
+      return {
       id: a.id,
       label: a.name,
-      category: (i === 0
-        ? "overview"
-        : (a.category ?? inferCategory(a.name))) as Category,
+      category: a.category ?? (a.id === "product" ? "overview" : suggestedCategory(a.name)),
       code: a.revision,
       meta:
         a.origin === "description"
@@ -121,12 +127,14 @@ export function AssemblyGraph({
               ? "AI generated"
               : "AI suggestion"
             : "User supplied",
-      x: i === 0 ? 420 : 80 + ((i - 1) % 3) * 340,
-      y: i === 0 ? 0 : 170 + Math.floor((i - 1) / 3) * 170,
+      ...(i === undefined ? lowerRow(detached++) : {
+        x: i === 0 ? 420 : 80 + ((i - 1) % 3) * 340,
+        y: i === 0 ? 0 : 170 + Math.floor((i - 1) / 3) * 170,
+      }),
       description: a.description,
       sourceId: undefined as string | undefined,
-    }));
-    const bottom = 220 + Math.ceil(Math.max(0, artifacts.length - 1) / 3) * 170;
+      };
+    });
     sources.forEach((s, i) =>
       artifacts.push({
         id: `source:${s.id}`,
@@ -134,8 +142,7 @@ export function AssemblyGraph({
         category: "documents",
         code: s.kind.toUpperCase(),
         meta: s.kind === "image" ? "Visual reference" : "Attached source",
-        x: 80 + (i % 3) * 340,
-        y: bottom + Math.floor(i / 3) * 150,
+        ...lowerRow(i),
         description: s.note || "Open the original to inspect its content.",
         sourceId: s.id,
       }),
@@ -191,7 +198,7 @@ export function AssemblyGraph({
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector("[role=dialog]")) {
+      if (e.key === "Escape" && !document.querySelector("dialog[open], [role=dialog]")) {
         e.stopPropagation();
         restore();
       }
@@ -239,7 +246,8 @@ export function AssemblyGraph({
     selected: focused === a.id,
     data: {
       label: a.label,
-      kind: a.code,
+      kind: artifactRevisions && Object.hasOwn(artifactRevisions, a.id)
+        ? `Value from revision ${artifactRevisions[a.id]}` : a.code,
       meta: a.meta,
       color: CATEGORY_META[a.category].color,
       select,
@@ -307,8 +315,8 @@ export function AssemblyGraph({
                 : "Proposal"}
           </strong>
           <p>
-            {data.artifacts.length} artifacts · {data.relations.length}{" "}
-            relationships
+            {data.artifacts.length} {data.artifacts.length === 1 ? "artifact" : "artifacts"} · {data.relations.length}{" "}
+            {data.relations.length === 1 ? "relationship" : "relationships"}
           </p>
           {sample && <small>Synthetic example</small>}
         </div>
@@ -364,6 +372,21 @@ export function AssemblyGraph({
           ))}
       </aside>
       <div className="explorer-stage" ref={stage}>
+        {visible.length > 0 && (
+          <select
+            className="artifact-selector"
+            aria-label="Inspect an artifact"
+            value={focused ?? ""}
+            onChange={(event) => event.target.value ? select(event.target.value) : restore()}
+          >
+            <option value="">Inspect an artifact</option>
+            {visible.map((artifact) => (
+              <option key={artifact.id} value={artifact.id}>
+                {artifact.label}{artifact.id !== artifact.label && !artifact.sourceId ? ` · ${artifact.id}` : ""}
+              </option>
+            ))}
+          </select>
+        )}
         <header>
           <div>
             <button
@@ -388,7 +411,7 @@ export function AssemblyGraph({
             </h2>
             {(focused || revision || sample) && (
               <p className={!focused ? "mobile-graph-revision" : undefined}>
-                {focused ? `${neighbors.size - 1} connections` : sample ? "Example" : `Revision ${revision}`}
+                {focused ? `${neighbors.size - 1} ${neighbors.size === 2 ? "connection" : "connections"}` : sample ? "Example" : `Revision ${revision}`}
               </p>
             )}
           </div>
@@ -453,6 +476,9 @@ export function AssemblyGraph({
           </div>
           <h1>{part.label}</h1>
           <p>{part.meta}</p>
+          {artifactRevisions && Object.hasOwn(artifactRevisions, part.id) && (
+            <p>Last value change · Product revision {artifactRevisions[part.id]}</p>
+          )}
           <section className="artifact-preview">
             <h3>{CATEGORY_META[part.category].label}</h3>
             <p>{part.description}</p>
@@ -483,10 +509,10 @@ export function AssemblyGraph({
               </dl>
             </>
           )}
-          {!part.sourceId && (
+          {!part.sourceId && onPropose && (
             <button
               className="propose-from-artifact"
-              onClick={() => onPropose?.(part.label)}
+              onClick={() => onPropose(part.label, part.id)}
             >
               Propose a change
             </button>

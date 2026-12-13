@@ -1,4 +1,6 @@
 import { ARTIFACT_CATEGORIES, type Category } from "./product-types";
+export const NO_SUPPORTED_DESIGN =
+  "No supported design option found in the readable attachments. Add a design guide, drawing note or test report addressing the objective; the product map can still organize the described components.";
 export type Item = {
   id: string;
   name: string;

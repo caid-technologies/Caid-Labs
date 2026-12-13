@@ -1,6 +1,12 @@
 # Local OpenCAD integration
 
-Forma owns engineering intent, requirements, dependencies, validation, and revisions. OpenCAD is a local physical-realization tool: it rebuilds geometry requested by Forma and returns a mesh plus real CAD exports. Its feature tree is not a second product-state database.
+This document describes an earlier integration against the pinned OpenCAD commit
+below. Recheck its setup and compatibility before using a newer version. The
+current workspace boundaries are described in [Architecture](../ARCHITECTURE.md).
+
+Caid Labs owns the engineering intent, requirements, dependencies, validation,
+and revisions in this integration. OpenCAD rebuilds requested geometry and
+returns a mesh and CAD exports. Its feature tree does not own the product state.
 
 The integration was checked against `caid-technologies/OpenCAD` version 0.2.3 at commit `034820acfa9049832bb69490481200348f902ee2`. It uses the repository's documented aggregate FastAPI server and OCCT kernel contracts:
 
@@ -9,11 +15,15 @@ The integration was checked against `caid-technologies/OpenCAD` version 0.2.3 at
 - `GET /kernel/shapes/{shape}/mesh`
 - `GET /kernel/files/{shape}/export?format=step|stl`
 
-The official viewport package currently declares React 18 and React Three Fiber 8 peer dependencies, while Forma runs React 19. Forma therefore renders OpenCAD's real mesh contract with a small Three.js viewer instead of forcing an incompatible second React renderer into the app. Geometry creation, feature-tree mutation, rebuilding, meshing, and exports still come from OpenCAD and OCCT.
+At the pinned version, the official viewport package declared React 18 and React
+Three Fiber 8 peer dependencies, while Caid Labs uses React 19. The integration
+renders the OpenCAD mesh contract with a small Three.js viewer. Geometry
+creation, feature-tree mutation, rebuilding, meshing, and exports come from
+OpenCAD and OCCT.
 
 ## Start OpenCAD locally
 
-Clone OpenCAD next to the Forma checkout, create its Python environment, and install the official packages:
+Clone OpenCAD next to the Caid Labs checkout, create its Python environment, and install the official packages:
 
 ```powershell
 git clone https://github.com/caid-technologies/OpenCAD.git
@@ -32,7 +42,7 @@ $env:OPENCAD_KERNEL_URL = 'http://127.0.0.1:8000'
 .\.venv\Scripts\python.exe -m uvicorn opencad_server.app:app --host 127.0.0.1 --port 8000
 ```
 
-Then start Forma normally. `OPENCAD_URL` defaults to `http://127.0.0.1:8000`; it can be overridden server-side. The browser never calls OpenCAD directly.
+Then start Caid Labs normally. `OPENCAD_URL` defaults to `http://127.0.0.1:8000`; it can be overridden server-side. The browser never calls OpenCAD directly.
 
 ## Runtime behavior
 

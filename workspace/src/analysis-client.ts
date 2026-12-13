@@ -126,7 +126,8 @@ export function briefFromRun(draft: Draft, run: RunResult): Brief {
     ),
   ];
   b.product = run.baseline
-    ? { id: run.baseline.product, baseline: run.baseline.revision }
+    ? { id: run.baseline.product, baseline: run.baseline.revision,
+        ...(run.baseline.artifactId ? { artifactId: run.baseline.artifactId } : {}) }
     : draft.product;
   b.alternatives = proposal.options;
   b.title = proposal.title.slice(0, 120);
@@ -219,7 +220,7 @@ export function briefFromRun(draft: Draft, run: RunResult): Brief {
   return b;
 }
 
-async function serializeSources(
+export async function serializeSources(
   entries: Draft["sources"],
 ): Promise<AnalysisSource[]> {
   const sources: AnalysisSource[] = [];
@@ -245,6 +246,8 @@ async function serializeSources(
   }
   return sources;
 }
+export class WorkspaceSignInRequired extends Error {}
+
 export async function shareBrief(brief: Brief, product: string) {
   const sources = await serializeSources(brief.sources);
   const response = await fetch("/api/changes/proposals", {
@@ -265,6 +268,8 @@ export async function shareBrief(brief: Brief, product: string) {
     }),
   });
   const data = await response.json();
+  if (response.status === 401)
+    throw new WorkspaceSignInRequired("Sign in to your team workspace, then return here and choose Review change again.");
   if (!response.ok)
     throw new Error(
       data.error || "Could not share this draft. Your local copy is retained.",

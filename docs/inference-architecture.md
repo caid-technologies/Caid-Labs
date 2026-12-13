@@ -1,8 +1,12 @@
-# Forma data and inference boundaries
+# Synthetic rover data and inference boundaries
 
-Forma Labs has three deliberately separate data layers:
+This guide describes the synthetic rover demonstration and its Product pipeline.
+The current shared change workspace is described in
+[Architecture](../ARCHITECTURE.md).
 
-1. `product_pipeline/schema.py::Product` is the canonical manufacturable-product record. `product_pipeline/validate.py` is the authoritative semantic validator. A Product candidate must pass both Pydantic validation and every semantic gate before Forma can commit it as a revision.
+The demonstration has three data layers:
+
+1. `product_pipeline/schema.py::Product` defines the demo's Product record. `product_pipeline/validate.py` provides its semantic validator. A Product candidate must pass both Pydantic validation and every semantic gate before the demo can commit it as a revision.
 2. `synthetic-assets/rover-alpha/features/*.json` contains workflow examples and UI evidence. Feature JSON can describe a request, impact analysis, validation result, or revision transition, but it is not a second Product database.
 3. The React reducer and product graph are shared projections of the accepted Product plus current workflow state. Beginner and Pro read the same `EngineeringState`; neither view owns a separate engineering record.
 

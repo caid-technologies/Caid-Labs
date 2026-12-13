@@ -43,6 +43,7 @@ import { WorkflowEditor, PartsEditor } from "./components/WorkflowEditor";
 import { emptyWorkflow } from "./workflow";
 import { Dialog } from "./components/Dialog";
 import { WorkspaceHeader } from "./components/WorkspaceHeader";
+import { PreviewNotice } from "./components/PreviewNotice";
 
 const AssemblyGraph = lazy(() =>
   import("./components/AssemblyGraph").then((m) => ({
@@ -51,6 +52,7 @@ const AssemblyGraph = lazy(() =>
 );
 
 const Changes = lazy(() => import("./changes/Changes"));
+const Library = lazy(() => import("./team-workflows/Library"));
 
 const EMPTY_DRAFT: Draft = { request: "", sources: [] };
 // The hosted preview has no authenticated analysis service yet. Never imply
@@ -140,7 +142,8 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
   const initialDraft = useRef(true);
   const baselineApplied = useRef(false);
   const activeBrief = briefs.find((brief) => brief.id === activeId);
-  const graphBrief = briefs.find((b) => b.id === graphId) ?? briefs[0];
+  const graphBrief = briefs.find((b) => b.id === graphId && b.workflow?.items.length)
+    ?? briefs.find((b) => b.workflow?.items.length);
   const sourceOwner = sourceContext(activeBrief, graphBrief, view === "Product graph" && !example);
   const sources = sourceOwner?.sources ?? draft.sources;
   const selectedSource = sources.find((source) => source.id === sourceId);
@@ -168,7 +171,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || HOSTED_PREVIEW || inChanges) return;
     const params = new URLSearchParams(location.search);
     const product = params.get('product');
     if (!product || baselineApplied.current) return;
@@ -176,12 +179,18 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
     async function loadBaseline() {
       await Promise.resolve();
       if (draft.product && (draft.product.id !== product || String(draft.product.baseline) !== params.get('revision'))) throw new Error('Your unfinished objective belongs to another product or revision. Save or finish it before starting from this graph.');
+      if (!draft.product && draft.workflow?.items.length) {
+        throw new Error("Your unfinished objective already has a parts list. Save it as a local proposal before starting from this graph.");
+      }
       const response = await fetch(`/api/products?product=${encodeURIComponent(product!)}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       const baseline = data.products.find((p: {product:string})=>p.product===product);
       if (!baseline) throw new Error('This product has no saved revision.');
       if (params.get('revision') !== String(baseline.revision)) throw new Error('This product changed. Open its latest graph to start a proposal.');
+      const artifactId = params.get("artifactId");
+      const target = artifactId ? baseline.items.find((i: {id: string}) => i.id === artifactId) : undefined;
+      if (artifactId && !target) throw new Error("This part is not in the saved revision. Open the latest graph.");
       const sources:Source[] = await Promise.all(baseline.sources.map(async (source:Source)=>{
         const file = await fetch(`/api/sources?change=${baseline.changeId}&source=${encodeURIComponent(source.id)}`);
         if (!file.ok) throw new Error('A product source could not be loaded.');
@@ -191,12 +200,12 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
       const context:Brief = {id:baseline.changeId,title:product!,request:'',sources,observations:[],nextSteps:[],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),workflow:{...emptyWorkflow(),baseline:String(baseline.revision),items:baseline.items,links:baseline.links}};
       if (cancelled) return;
       baselineApplied.current=true;
-      setDraft(d=>d.product && (d.product.id !== product || d.product.baseline !== baseline.revision) ? d : {...draftForArtifact(d,context,params.get('artifact') || product!),product:{id:product!,baseline:baseline.revision}});
+      setDraft(d=>d.product && (d.product.id !== product || d.product.baseline !== baseline.revision) ? d : {...draftForArtifact(d,context,target?.name || params.get('artifact') || product!),product:{id:product!,baseline:baseline.revision,...(artifactId ? {artifactId} : {})}});
       setView('Objective');
     }
     void loadBaseline().catch(error=>{if(!cancelled)setErrors([error.message]);});
     return ()=>{cancelled=true;};
-  }, [ready, draft.product]);
+  }, [ready, draft.product, draft.workflow?.items.length, HOSTED_PREVIEW, inChanges]);
 
   function persist(operation: () => Promise<void>, key = "draft") {
     const version = ++saveVersion.current;
@@ -243,6 +252,19 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
     setBriefs((previous) =>
       previous.map((item) => (item.id === brief.id ? brief : item)),
     );
+    void persist(() => saveBrief(brief), `brief:${brief.id}`);
+  }
+
+  function openTeamBrief(brief: Brief) {
+    if (!ready || busyRef.current) return;
+    // A workflow gets its own saved proposal. Do not commit or clear an
+    // unfinished objective, graph handoff or pending analysis.
+    setErrors([]);
+    setBriefs(previous => [brief, ...previous]);
+    setGraphId(brief.workflow?.items.length ? brief.id : null);
+    setActiveId(brief.id);
+    setSourceId(null);
+    setSidebarOpen(false);
     void persist(() => saveBrief(brief), `brief:${brief.id}`);
   }
 
@@ -427,7 +449,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
     }
   }
 
-  const isDraftEmpty = !draft.request.trim() && !draft.sources.length;
+  const draftMode = HOSTED_PREVIEW || !connection?.configured ? "local" : "live";
   return (
     <div className="app-shell">
       <WorkspaceHeader
@@ -491,7 +513,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
           </button>
         </div>
       )}
-      {inChanges ? (
+      {inChanges && HOSTED_PREVIEW ? <PreviewNotice view="changes" /> : inChanges ? (
         <Suspense fallback={<p className="loading-state" role="status">Opening changes…</p>}>
           <Changes key={changeId || "changes"} onDirtyChange={setChangeDirty} onStartObjective={() => {
             setView("Objective");
@@ -584,20 +606,17 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
           <main className="workspace-main">
             {view === "Dashboard" ? (
               <section className="dashboard">
+                <div className="dashboard-start">
                 <h1>Your workspace</h1>
-                <p>Start with an objective and attach your sources.</p>
-                {HOSTED_PREVIEW && (
-                  <p role="status">
-                    Browser preview: drafts and files stay in this browser. Live
-                    AI analysis and shared team access are not connected yet.
-                  </p>
-                )}
-                <button
-                  className="primary-button"
-                  onClick={() => setView("Objective")}
-                >
+                <button className="primary-button" onClick={() => setView("Objective")}>
                   <Plus size={16} /> New objective
                 </button>
+                </div>
+                {HOSTED_PREVIEW && (
+                  <p role="status">
+                    Browser preview · Drafts and files stay on this device. Team reviews and live analysis are available on a configured local server.
+                  </p>
+                )}
                 {pendingAnalysis && (
                   <button
                     className="secondary-button"
@@ -606,12 +625,15 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                     Resume saved analysis
                   </button>
                 )}
+                <Suspense fallback={<p role="status">Loading team workflows…</p>}>
+                  <Library demo={HOSTED_PREVIEW} disabled={!ready || !!busy} onOpen={openTeamBrief} />
+                </Suspense>
                 <div className="dashboard-cards">
                   <article>
                     <GitBranch size={24} />
                     <h2>Proposal graph</h2>
                     <p>Explore parts, sources and their connections.</p>
-                    {briefs.length > 0 && (
+                    {graphBrief && (
                       <label>
                         Product context
                         <select
@@ -623,7 +645,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                             .filter((b) => b.workflow?.items.length)
                             .map((b) => (
                               <option key={b.id} value={b.id}>
-                                {b.workflow?.items[0]?.name || b.title}
+                                {b.teamPlan ? b.title : b.workflow?.items[0]?.name || b.title}
                               </option>
                             ))}
                         </select>
@@ -832,7 +854,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                     event.key === "Enter"
                   ) {
                     event.preventDefault();
-                    void prepareBrief(HOSTED_PREVIEW ? "local" : "live");
+                    void prepareBrief(draftMode);
                   }
                 }}
                 onPaste={(event) => {
@@ -901,13 +923,11 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
               <button
                 className="primary-button review-button"
                 disabled={
-                  isDraftEmpty ||
                   !draft.request.trim() ||
                   !!busy ||
-                  !ready ||
-                  (!HOSTED_PREVIEW && !connection?.configured)
+                  !ready
                 }
-                onClick={() => void prepareBrief(HOSTED_PREVIEW ? "local" : "live")}
+                onClick={() => void prepareBrief(draftMode)}
               >
                 {busy ? (
                   <>
@@ -916,7 +936,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                   </>
                 ) : (
                   <>
-                    {HOSTED_PREVIEW ? "Draft from source text" : "Generate proposal"}
+                    {draftMode === "local" ? "Draft from source text" : "Generate proposal"}
                     <ArrowRight size={16} />
                   </>
                 )}
@@ -937,7 +957,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                   ? "This preview reads source text in your browser. It does not analyze images visually or use a generative model."
                   : connection?.configured
                   ? `Anthropic · ${connection.model}. Original attachments are sent for analysis. Drafts require human review.`
-                  : connectionMessage}
+                  : `Local draft · Uses text on this device without a model. ${connectionMessage}`}
               </p>
               {!HOSTED_PREVIEW && !connection?.configured && (
                 <button
@@ -947,7 +967,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                   Check connection
                 </button>
               )}
-              {pendingAnalysis && (
+              {!HOSTED_PREVIEW && pendingAnalysis && (
                 <button
                   className="secondary-button"
                   disabled={!!busy}
@@ -956,7 +976,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
                   Resume analysis
                 </button>
               )}
-              {!HOSTED_PREVIEW && <details className="scope-details">
+              {!HOSTED_PREVIEW && connection?.configured && <details className="scope-details">
                 <summary>Local reference draft</summary>
                 <p className="composer-footnote">
                   Extracts relevant text without a model. This does not perform
@@ -983,6 +1003,7 @@ export default function App({ hostedPreview: HOSTED_PREVIEW = false, initialView
           wide
         >
           <BriefView key={activeBrief.id}
+            hostedPreview={HOSTED_PREVIEW}
             busy={!!busy}
             errors={errors}
             onFiles={(files) => void addFiles(files)}

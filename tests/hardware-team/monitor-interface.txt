@@ -1,0 +1,11 @@
+AM-02 | Integration note A | Software exercise only
+
+Two Adafruit SHT40 sensor boards must be independently addressable by the air monitor controller. The Adafruit breakout uses a fixed I2C address of 0x44. Compare isolated channels on a multiplexer with separate controller buses. Verify channel selection in firmware.
+
+The nominal board outline is 25.40 by 17.78 mm. For this exercise the internal span is 56.00 mm, the boards are centered and the gap between them is 2.00 mm. Connector, cable, multiplexer placement and tolerance allowances are unresolved. This file contains no measurements.
+
+Published references
+https://learn.adafruit.com/adafruit-sht40-temperature-humidity-sensor/pinouts
+https://www.ti.com/product/PCA9546A
+https://github.com/adafruit/Adafruit_SHT4X/blob/546b3026caf76597197239919a8f861fa9810100/Adafruit_SHT4x.h#L27
+https://github.com/adafruit/Adafruit-SHT40-PCB/blob/40fe2b3aca1aaa3b2185d3d138e77d5b043a56e1/Adafruit%20SHT40.brd#L192-L199

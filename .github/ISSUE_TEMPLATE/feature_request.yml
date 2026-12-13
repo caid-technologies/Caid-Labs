@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement to an engineering workflow.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the people, task, and current obstacle.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome would help?
+      description: Include an example or acceptance check when possible.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Share only information you are authorized to publish.

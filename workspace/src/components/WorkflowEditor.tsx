@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { CATEGORY_META } from "../rover";
+import { ARTIFACT_CATEGORIES, suggestedCategory, type Category } from "../product-types";
 import {
   emptyWorkflow,
   reviseWorkflow,
@@ -8,10 +10,12 @@ export function WorkflowEditor({
   value = emptyWorkflow(),
   onChange,
   team = false,
+  artifactTarget = false,
 }: {
   value?: Workflow;
   onChange: (w: Workflow) => void;
   team?: boolean;
+  artifactTarget?: boolean;
   evidenceReady?: boolean;
 }) {
   const [comment, setComment] = useState("");
@@ -34,7 +38,7 @@ export function WorkflowEditor({
       {label}
       {multi ? (
         <textarea
-          rows={key === "proposed" && team ? 14 : 3}
+          rows={key === "proposed" && team && !artifactTarget ? 14 : 3}
           value={value[key] ?? ""}
           onChange={(e) => edit({ [key]: e.target.value })}
         />
@@ -49,7 +53,7 @@ export function WorkflowEditor({
   return (
     <div className="workflow-editor">
       <div className="context-grid">
-        {field("target", "Target part or system")}
+        {field("target", artifactTarget ? "Affected artifact ID" : "Target part or system")}
         {field("baseline", "Baseline revision")}
       </div>
       <div className="context-grid comparison-fields">
@@ -126,10 +130,14 @@ export function PartsEditor({
   value,
   onChange,
   connections = false,
+  sharedChange = false,
+  artifactTarget = false,
 }: {
   value: Workflow;
   onChange: (w: Workflow) => void;
   connections?: boolean;
+  sharedChange?: boolean;
+  artifactTarget?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
@@ -232,13 +240,14 @@ export function PartsEditor({
                   <th>Part</th>
                   <th>Revision</th>
                   <th>Purpose / specification</th>
-                  <th>Request target</th>
+                  <th>{sharedChange ? "Artifact ID" : "Request target"}</th>
+                  <th>Category</th>
                 </tr>
               </thead>
               <tbody>
                 {value.items
                   .filter((i) =>
-                    `${i.name} ${i.revision} ${i.description}`
+                    `${i.id} ${i.name} ${i.revision} ${i.description}`
                       .toLowerCase()
                       .includes(search.toLowerCase()),
                   )
@@ -265,15 +274,26 @@ export function PartsEditor({
                         ),
                       )}
                       <td>
-                        <button
+                        {sharedChange ? <code>{i.id}</code> : <button
                           className="text-button"
                           disabled={!i.name.trim()}
                           onClick={() =>
-                            edit({ target: i.name, baseline: i.revision })
+                            edit({ target: artifactTarget ? i.id : i.name, baseline: i.revision })
                           }
                         >
                           Use as target
-                        </button>
+                        </button>}
+                      </td>
+                      <td>
+                        <select className="context-input" aria-label={`Part ${n+1} category`}
+                          value={i.category ?? ""} onChange={(event) => {
+                            const next = event.target.value;
+                            edit({ items: value.items.map((p) => p.id === i.id
+                              ? { ...p, category: next ? next as Category : undefined } : p) });
+                          }}>
+                          <option value="">Auto · {CATEGORY_META[i.id === "product" ? "overview" : suggestedCategory(i.name)].label}</option>
+                          {ARTIFACT_CATEGORIES.map((key) => <option key={key} value={key}>{CATEGORY_META[key].label}</option>)}
+                        </select>
                       </td>
                     </tr>
                   ))}

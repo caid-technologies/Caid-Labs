@@ -82,6 +82,7 @@ export type ProposalData = z.infer<typeof ProposalResult>;
 export type AnalysisBaseline = {
   product: string;
   revision: number;
+  artifactId?: string;
   items: Item[];
   links: Link[];
 };

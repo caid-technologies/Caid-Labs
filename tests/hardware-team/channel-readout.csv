@@ -1,0 +1,3 @@
+fixture,unit,firmware,alternating_reads,channel_errors
+SYNTHETIC,DEMO-01,2.0,1000,3
+SYNTHETIC,DEMO-01,2.1,1000,0
