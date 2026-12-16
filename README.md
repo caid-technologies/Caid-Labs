@@ -1,8 +1,8 @@
-# Caid Labs
+# Caid Lab
 
 **A shared workspace for hardware design decisions.**
 
-Caid Labs helps engineering teams turn an objective and its source files into a
+Caid Lab helps engineering teams turn an objective and its source files into a
 proposal, review the evidence with the right people, and keep a record of the
 resulting product revision.
 
@@ -10,7 +10,7 @@ resulting product revision.
 [Documentation](docs/README.md) · [Roadmap](ROADMAP.md) ·
 [Contributing](CONTRIBUTING.md)
 
-![Caid Labs showing a requirement, a linked CSV result, and the original test conditions](docs/assets/review-workspace.png)
+![Caid Lab showing a requirement, a linked CSV result, and the original test conditions](docs/assets/review-workspace.png)
 
 <sub>A local review using synthetic sensor data. No hardware was tested for this example.</sub>
 
