@@ -1,8 +1,8 @@
-# Caid Lab
+# Caid Labs
 
 **A shared workspace for hardware design decisions.**
 
-Caid Lab helps engineering teams turn an objective and its source files into a
+Caid Labs helps engineering teams turn an objective and its source files into a
 proposal, review the evidence with the right people, and keep a record of the
 resulting product revision.
 
